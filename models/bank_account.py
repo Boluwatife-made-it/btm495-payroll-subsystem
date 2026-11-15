@@ -17,9 +17,26 @@ class BankAccount:
         """
         self.account_id = int(account_id)
         self.employee_id = int(employee_id)
-        self.institution_number = str(institution_number).strip().zfill(3)
-        self.transit_number = str(transit_number).strip().zfill(5)
-        self.account_number = str(account_number).strip()
+        raw_inst = str(institution_number or "").strip()
+        raw_trans = str(transit_number or "").strip()
+        raw_acct = str(account_number or "").strip()
+
+        if not raw_inst.isdigit() or len(raw_inst) > 3 or len(raw_inst) == 0:
+            raise ValueError(
+                f"Alt Flow 6a (Bank Detail Validation Failed): Institution number must be 3 digits, got '{institution_number}'."
+            )
+        if not raw_trans.isdigit() or len(raw_trans) > 5 or len(raw_trans) == 0:
+            raise ValueError(
+                f"Alt Flow 6a (Bank Detail Validation Failed): Transit number must be 5 digits, got '{transit_number}'."
+            )
+        if not raw_acct.isdigit() or len(raw_acct) < 4:
+            raise ValueError(
+                f"Alt Flow 6a (Bank Detail Validation Failed): Account number must be at least 4 digits, got '{account_number}'."
+            )
+
+        self.institution_number = raw_inst.zfill(3)
+        self.transit_number = raw_trans.zfill(5)
+        self.account_number = raw_acct
 
         if account_type not in self.VALID_TYPES:
             raise ValueError(f"Class invariant violation: Invalid account type '{account_type}'. Must be one of {self.VALID_TYPES}")

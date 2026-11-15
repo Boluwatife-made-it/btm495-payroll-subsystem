@@ -490,3 +490,18 @@ The prototype test suite (`test_prototype.py`) includes dedicated integration as
 1. **TaxSlip Agency Navigation:** Verifies T4 slips associate with CRA and Releve 1 slips associate with Revenu Quebec.
 2. **Whole-Part Composition:** Verifies timesheet aggregation, child ID assignment, locked timesheet tampering prevention, and payroll run stub lifecycle cascading.
 3. **0..1 Bank Account Optionality:** Verifies new hire onboarding without banking coordinates, checking that the database profile stores `"bank": None` and `"has_direct_deposit": False` without errors.
+
+---
+
+## 11. Chapter 9 Data Management Layer & Behavioral State-Machine Remediation (2026-11-14)
+
+Following the Chapter 9 (Data Management Layer Design) audit and Milestone 4 (Behavioral Modeling) live review, the following state-machine invariants, validation contracts, and data management rules were enforced and verified in **TEST 11**:
+
+| ID | Architectural / Behavioral Rule | Course Reference | Implementation & Verification |
+|---|---|---|---|
+| **D1** | **Duplicate Payroll Run & Idempotent Lock Prevention** | Chapter 6 (Only Drawn Transitions, L06 E.2) | `PayrollRepository.get_active_run_for_period()` and `PayrollService.calculate_new_run()` block duplicate payroll calculations when an active (`Pending_Approval` or `Approved`) run already exists for `(client_id, period_start, period_end)`. `Timesheet.lock()` enforces `VALID_TRANSITIONS` (`Locked -> set()`), rejecting direct re-locking of already locked timesheets. |
+| **D2** | **Stale Pay Stub & Submitted Timesheet Edit Guard** | Chapter 7 (Transitions Tie to Operations, L07 B.4) | `Timesheet.update_hours()` enforces `self.status == STATUS_DRAFT` (`PermissionError` when `Locked`, `ValueError` when `Submitted` or `Approved`), preventing post-submission hour modifications while a payroll run is calculated. All lifecycle methods (`submit()`, `approve()`, `lock()`) validate transitions against `Timesheet.VALID_TRANSITIONS`. |
+| **D3** | **Statutory Remittance State-Machine & Rejected Run Guard** | Chapter 6 & Chapter 8 (Preconditions, L08 F.2) | `StatutoryRemittance.transmit()` enforces its contract precondition (`self.status in {'Calculated', 'Failed_Timeout'}`), blocking duplicate transmission of already `Acknowledged` remittances. `RemittanceService.transmit_remittance()` verifies the owning `PayrollRun` status and blocks transmission if the run is `Rejected`. |
+| **Alt Flow 6a** | **UC1 Bank Routing Format Validation on Update** | Chapter 6 (Sequence Alt Flow 6a) & Chapter 8 (Invariants) | `BankAccount` and `EmployeeService.update_employee()` validate Canadian CPA routing invariants (3-digit numeric `institution_number`, 5-digit numeric `transit_number`, and minimum 4-digit numeric `account_number`), raising `ValueError` (`Alt Flow 6a`) before persistence on malformed inputs. |
+| **Ch 9** | **RDBMS Mapping Rules, FK Indexing & DAM Layer** | Chapter 9 (Rules 4 & 7, E.3 Indexing, G.1 DAM) | `database/schema.sql` enforces Rule 4 (`1:1` associations via `UNIQUE` foreign keys on `bank_accounts`, `job_information`, `compensation_structures`, `statutory_remittances`), Rule 7 (`1:M` foreign keys placed on the many side), 5 foreign-key B-tree indexes (`E.3`), and strict DAM repository isolation (`G.1`). |
+| **S1** | **Environment Credential Hygiene** | Security & Governance | Replaced plaintext connection string in `.env.example` with sanitized placeholder template `postgresql://USER:PASSWORD@HOST:6543/postgres`. |

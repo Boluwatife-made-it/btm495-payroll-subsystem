@@ -622,6 +622,14 @@ def run_tests():
         assert "strictly greater than 0" in str(e)
         print(f"  --> PASS: S3 Guard Verified: Service-level negative wage update blocked: '{e}'")
 
+    # Check 6 (UC1 Alt Flow 6a - Milestone 4 Feedback): Invalid bank details rejected during employee update
+    try:
+        EmployeeService.update_employee(employee_id=1, institution_number="INVALID_INST", transit_number="9999999")
+        assert False, "Alt Flow 6a regression: Invalid bank routing accepted during update_employee!"
+    except ValueError as e:
+        assert "Alt Flow 6a" in str(e)
+        print(f"  --> PASS: UC1 Alt Flow 6a Guard Verified: Invalid bank routing rejected: '{e}'")
+
     print("\n==================================================================")
     print(" ALL INTEGRATION TESTS PASSED: 100% SUCCESS")
     print(" ALL 5 USE CASES, DOMAIN REFACTORS, CH 8 CONTRACTS & M3 FIXES VERIFIED")

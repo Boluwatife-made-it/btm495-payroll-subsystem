@@ -123,6 +123,23 @@ class EmployeeService:
         ph = phone if phone is not None else emp["phone"]
         st = status if status is not None else emp["status"]
 
+        # Enforce UC1 Alt Flow 6a bank detail validation via BankAccount domain invariants before persistence
+        if any(v is not None for v in [institution_number, transit_number, account_number, account_type]):
+            profile = EmployeeRepository.get_employee_profile(employee_id)
+            existing_bank = (profile or {}).get("bank") or {}
+            validated_bank = BankAccount(
+                account_id=existing_bank.get("account_id", 0),
+                employee_id=employee_id,
+                institution_number=institution_number if institution_number is not None else existing_bank.get("institution_number", "001"),
+                transit_number=transit_number if transit_number is not None else existing_bank.get("transit_number", "10234"),
+                account_number=account_number if account_number is not None else "1234567",
+                account_type=account_type if account_type is not None else existing_bank.get("account_type", "Checking")
+            )
+            institution_number = validated_bank.institution_number if institution_number is not None else None
+            transit_number = validated_bank.transit_number if transit_number is not None else None
+            account_number = validated_bank.account_number if account_number is not None else None
+            account_type = validated_bank.account_type if account_type is not None else None
+
         EmployeeRepository.update_employee_profile(
             employee_id=employee_id, first_name=fn, last_name=ln, email=em, phone=ph, status=st,
             institution_number=institution_number, transit_number=transit_number,
