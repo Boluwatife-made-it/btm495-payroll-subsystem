@@ -20,6 +20,17 @@ class PayrollRepository:
         return db.query_one(sql, (run_id,))
 
     @staticmethod
+    def get_active_run_for_period(client_id: int, period_start: str, period_end: str):
+        """Checks for an existing non-rejected payroll run for the same client and pay period (D1 guard)."""
+        sql = """
+            SELECT * FROM payroll_runs
+            WHERE client_id = ? AND period_start = ? AND period_end = ?
+              AND approval_status != 'Rejected'
+            ORDER BY run_id DESC
+        """
+        return db.query_one(sql, (client_id, period_start, period_end))
+
+    @staticmethod
     def create_run(run: PayrollRun) -> int:
         """Inserts a new payroll run record and returns its generated run_id."""
         return db.execute(
@@ -103,14 +114,18 @@ class PayrollRepository:
 
     @staticmethod
     def save_tax_slip(slip: TaxSlip) -> int:
-        """Inserts an official tax slip record (T4 or Releve 1)."""
+        """
+        Inserts an official tax slip record (T4 or Releve 1).
+        Associates with GovernmentAgency per Milestone 3 Feedback.
+        """
+        agency = getattr(slip, "government_agency", None) or ("CRA" if slip.slip_type == "T4" else "Revenu_Quebec")
         return db.execute(
-            """INSERT INTO tax_slips (employee_id, tax_year, slip_type,
+            """INSERT INTO tax_slips (employee_id, tax_year, slip_type, government_agency,
                                       box_employment_income, box_income_tax_deducted,
                                       box_cpp_qpp_contributions, box_ei_premiums,
                                       box_qpip_premiums)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (slip.employee_id, slip.tax_year, slip.slip_type, slip.box_employment_income,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (slip.employee_id, slip.tax_year, slip.slip_type, agency, slip.box_employment_income,
              slip.box_income_tax_deducted, slip.box_cpp_qpp_contributions,
              slip.box_ei_premiums, slip.box_qpip_premiums)
         )

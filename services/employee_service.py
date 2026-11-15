@@ -13,11 +13,16 @@ from repositories.employee_repository import EmployeeRepository
 class EmployeeService:
     @staticmethod
     def get_employees_by_client(client_id: int):
-        """Fetches all employees for a client, enforcing tenant isolation."""
+        """
+        Fetches all employees for a client, enforcing tenant isolation.
+        Handles Employee (1) <-> (0..1) BankAccount optionality per Milestone 3 Feedback.
+        """
         rows = EmployeeRepository.get_employees_by_client(client_id)
         results = []
         for r in rows:
-            bank = BankAccount.from_row(r)
+            # Evaluate 0..1 optional bank account
+            has_bank = bool(r.get("institution_number") and r.get("transit_number"))
+            bank = BankAccount.from_row(r) if has_bank else None
             job = JobInformation.from_row(r)
             item = {
                 "employee_id": r["employee_id"],
@@ -28,7 +33,8 @@ class EmployeeService:
                 "hire_date": r["hire_date"],
                 "status": r["status"],
                 "job": job.to_dict(),
-                "bank": bank.to_dict()
+                "bank": bank.to_dict() if bank else None,
+                "has_direct_deposit": bank is not None
             }
             results.append(item)
         return results
@@ -38,9 +44,11 @@ class EmployeeService:
                         job_information: JobInformation = None,
                         compensation: CompensationStructure = None, **kwargs):
         """
-        Creates an employee along with their bank details, job profile, and compensation structure.
+        Creates an employee along with their optional bank details, job profile, and compensation structure.
         Implements Chapter 7 E.1: 'Pass the object, not its attributes'.
-        Maintains business defaults in the domain layer and accepts kwargs for flexible onboarding.
+        Supports Employee (1) <-> (0..1) BankAccount multiplicity (Milestone 3 Feedback):
+        New or incomplete employee records can be created before banking coordinates are submitted.
+        Pass include_bank=False to onboard an employee without an active bank account.
         """
         # 1. Hydrate Employee domain object
         if employee is None:
@@ -56,8 +64,10 @@ class EmployeeService:
                 last_name=last_name, email=email, phone=phone, hire_date=hire_date, status=status
             )
 
-        # 2. Hydrate BankAccount domain object with domain defaults
-        if bank_account is None:
+        # 2. Hydrate BankAccount domain object (Optional 0..1 Multiplicity)
+        if kwargs.get("include_bank") is False:
+            bank_account = None
+        elif bank_account is None and kwargs.get("include_bank", True):
             bank_account = BankAccount(
                 account_id=0, employee_id=employee.employee_id,
                 institution_number=kwargs.get("institution_number", "001"),

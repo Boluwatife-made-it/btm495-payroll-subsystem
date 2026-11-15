@@ -2,12 +2,18 @@
 StatutoryRemittance Domain Model (Use Case 4: Submit Statutory Remittances)
 Solves the Quebec Dual-Remittance Split (CRA Federal vs. Revenu Quebec Provincial).
 Implements Alternative Flow 7a (Government Gateway Rejection / Timeout).
+Aligns with Chapter 8: Preconditions, Postconditions, Class Invariants, and Derived Attributes.
 """
 
 import random
 
 class StatutoryRemittance:
-    VALID_STATUSES = {"Calculated", "Submitted", "Acknowledged", "Failed_Timeout"}
+    STATUS_CALCULATED = "Calculated"
+    STATUS_SUBMITTED = "Submitted"
+    STATUS_ACKNOWLEDGED = "Acknowledged"
+    STATUS_FAILED_TIMEOUT = "Failed_Timeout"
+
+    VALID_STATUSES = {STATUS_CALCULATED, STATUS_SUBMITTED, STATUS_ACKNOWLEDGED, STATUS_FAILED_TIMEOUT}
 
     def __init__(self, remittance_id: int, run_id: int, remittance_period: str,
                  cra_federal_tax: float = 0.0, cra_ei_deduction: float = 0.0,
@@ -15,6 +21,11 @@ class StatutoryRemittance:
                  rq_provincial_tax: float = 0.0, rq_qpp_deduction: float = 0.0,
                  rq_qpip_deduction: float = 0.0, rq_total_remitted: float = 0.0,
                  rq_confirmation_number: str = None, status: str = "Calculated"):
+        """
+        Class Invariants (Chapter 8, Part F):
+        - cra_total_remitted >= 0.0 and rq_total_remitted >= 0.0
+        - status in VALID_STATUSES
+        """
         self.remittance_id = int(remittance_id)
         self.run_id = int(run_id)
         self.remittance_period = str(remittance_period)
@@ -30,7 +41,7 @@ class StatutoryRemittance:
         self.rq_confirmation_number = rq_confirmation_number
 
         if status not in self.VALID_STATUSES:
-            raise ValueError(f"Invalid status '{status}'. Must be one of {self.VALID_STATUSES}")
+            raise ValueError(f"Class invariant violation: Invalid status '{status}'. Must be one of {self.VALID_STATUSES}")
         self.status = status
 
     @classmethod
@@ -38,9 +49,20 @@ class StatutoryRemittance:
                           fed_tax: float, ei: float, qc_tax: float,
                           qpp: float, qpip: float, remittance_id: int = 0) -> "StatutoryRemittance":
         """
-        Factory method to construct a draft statutory remittance from a payroll run
-        (Chapter 7: Method Cohesion & Knowing and Doing Together).
+        Contract Specification (Chapter 8, Slide 25-26):
+        - Method: StatutoryRemittance.from_payroll_run
+        - Class: StatutoryRemittance (Factory)
+        - Clients: PayrollService (UC5 / UC4)
+        - Responsibilities: Compiles draft statutory remittance from gross-to-net deduction totals.
+        - Preconditions:
+            1. All deduction amounts must be non-negative (>= 0.0).
+            2. run_id must be non-negative.
+        - Postconditions:
+            1. Returns StatutoryRemittance in 'Calculated' status with dual-agency splits computed.
         """
+        if any(d < 0.0 for d in [fed_tax, ei, qc_tax, qpp, qpip]):
+            raise ValueError("Precondition violation: Statutory remittance deduction totals cannot be negative.")
+
         period_label = str(period_start)[:7]
         return cls(
             remittance_id=remittance_id,
@@ -51,7 +73,7 @@ class StatutoryRemittance:
             rq_provincial_tax=qc_tax,
             rq_qpp_deduction=qpp,
             rq_qpip_deduction=qpip,
-            status="Calculated"
+            status=cls.STATUS_CALCULATED
         )
 
     @classmethod
@@ -75,13 +97,27 @@ class StatutoryRemittance:
 
     def transmit(self, simulate_timeout: bool = False) -> dict:
         """
-        Transmits dual filing to CRA and Revenu Quebec gateways.
-        If simulate_timeout is True (Alternative Flow 7a), flags as pending and alerts technician.
+        Contract Specification (Chapter 8, Slide 25-26):
+        - Method: StatutoryRemittance.transmit
+        - Class: StatutoryRemittance
+        - Clients: RemittanceService (UC4)
+        - Associated Use Case: UC4 (Submit Statutory Remittances)
+        - Responsibilities: Dispatches dual filing to CRA and Revenu Quebec gateways.
+        - Preconditions:
+            1. self.status in {"Calculated", "Failed_Timeout"}
+        - Postconditions:
+            1. If simulate_timeout == True: self.status == "Failed_Timeout", returns alert dictionary.
+            2. If simulate_timeout == False: self.status == "Acknowledged", confirmation numbers assigned.
         """
-        self.status = "Submitted"
+        if self.status not in {self.STATUS_CALCULATED, self.STATUS_FAILED_TIMEOUT}:
+            raise ValueError(
+                f"Invalid transition: Cannot transmit remittance in '{self.status}' status. "
+                f"Must be '{self.STATUS_CALCULATED}' or '{self.STATUS_FAILED_TIMEOUT}'."
+            )
+        self.status = self.STATUS_SUBMITTED
 
         if simulate_timeout:
-            self.status = "Failed_Timeout"
+            self.status = self.STATUS_FAILED_TIMEOUT
             return {
                 "success": False,
                 "status": self.status,
@@ -92,7 +128,7 @@ class StatutoryRemittance:
         random_suffix = random.randint(10000, 99999)
         self.cra_confirmation_number = f"CRA-CONF-2026-{random_suffix}-OK"
         self.rq_confirmation_number = f"RQ-BATCH-2026-QC-{random_suffix}"
-        self.status = "Acknowledged"
+        self.status = self.STATUS_ACKNOWLEDGED
 
         return {
             "success": True,

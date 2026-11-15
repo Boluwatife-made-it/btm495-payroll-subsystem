@@ -13,6 +13,8 @@ from .compensation_structure import CompensationStructure
 from .pay_change_history import PayChangeHistory
 from .statutory_remittance import StatutoryRemittance
 from .payroll_run import PayrollRun, PayStub, TaxSlip
+from .government_agency import GovernmentAgency
+from .attendance_record import AttendanceRecord
 
 __all__ = [
     "Client",
@@ -20,10 +22,12 @@ __all__ = [
     "BankAccount",
     "JobInformation",
     "Timesheet",
+    "AttendanceRecord",
     "CompensationStructure",
     "PayChangeHistory",
     "StatutoryRemittance",
     "PayrollRun",
     "PayStub",
-    "TaxSlip"
+    "TaxSlip",
+    "GovernmentAgency"
 ]

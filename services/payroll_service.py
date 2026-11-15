@@ -28,6 +28,15 @@ class PayrollService:
         Gathers submitted timesheets for client personnel, calculates gross-to-net
         Quebec payroll, inserts payroll_run in 'Pending_Approval', and drafts pay stubs.
         """
+        # 0. Prevent duplicate active runs for the same client and period (D1 Guard)
+        existing_run = PayrollRepository.get_active_run_for_period(client_id, period_start, period_end)
+        if existing_run:
+            raise ValueError(
+                f"Duplicate payroll run blocked: Active Payroll Run #{existing_run['run_id']} "
+                f"({existing_run['approval_status']}) already exists for Client #{client_id} "
+                f"period {period_start} to {period_end}."
+            )
+
         # 1. Fetch submitted timesheets via TimesheetRepository (DAM Layer)
         records = TimesheetRepository.get_submitted_for_payroll(client_id, period_start, period_end)
         if not records:
@@ -101,11 +110,12 @@ class PayrollService:
         }
 
     @staticmethod
-    def process_approval(run_id: int, approve: bool, reason: str = None, rejected_by: str = "Client Manager"):
+    def approve_run(run_id: int):
         """
-        Processes Client Manager approval or rejection.
-        If approved: Locks timesheets and timestamps run.
-        If rejected: Flags run as Rejected and triggers the UC5 Alt Flow 3a technician alert.
+        Approves a pending payroll run and locks all associated timesheets.
+        Aligns with Chapter 8:
+        - Method Cohesion: Functional Cohesion (single problem-related task).
+        - Interaction Coupling: Data Coupling (eliminates control flag parameter).
         """
         row = PayrollRepository.get_run_by_id(run_id)
         if not row:
@@ -113,36 +123,61 @@ class PayrollService:
 
         run = PayrollRun.from_row(row)
 
+        # Load associated timesheets as domain objects to tie transitions to operations
+        ts_rows = TimesheetRepository.get_period_timesheets_for_approval(run.client_id, run.period_start, run.period_end)
+        timesheet_objs = [Timesheet.from_row(ts) for ts in ts_rows]
+
+        # 1. Approve domain model and lock associated timesheets via domain operations
+        res = run.approve(associated_timesheets=timesheet_objs)
+
+        # 2. Persist state machine transitions through repositories
+        PayrollRepository.update_approval_status(run_id, "Approved", approved_at=run.approved_at)
+        for ts in timesheet_objs:
+            TimesheetRepository.update_status(ts.timesheet_id, ts.status)
+
+        return {
+            "success": True,
+            "status": "Approved",
+            "approved_at": run.approved_at,
+            "timesheets_locked": res.get("timesheets_locked", len(timesheet_objs)),
+            "message": "Payroll Run approved. All associated timesheets locked."
+        }
+
+    @staticmethod
+    def reject_run(run_id: int, reason: str, rejected_by: str = "Client Manager"):
+        """
+        Rejects a pending payroll run with mandatory justification (UC5 Alt Flow 3a).
+        Aligns with Chapter 8:
+        - Method Cohesion: Functional Cohesion (single problem-related task).
+        - Interaction Coupling: Data Coupling (eliminates control flag parameter).
+        """
+        row = PayrollRepository.get_run_by_id(run_id)
+        if not row:
+            raise ValueError(f"Payroll Run #{run_id} not found.")
+
+        run = PayrollRun.from_row(row)
+
+        # Rejection flow (Alternative Flow 3a)
+        alert = run.reject(reason=reason, rejected_by=rejected_by)
+        PayrollRepository.update_approval_status(run_id, "Rejected", rejection_reason=run.rejection_reason)
+        return {
+            "success": False,
+            "status": "Rejected",
+            "rejection_reason": run.rejection_reason,
+            "alert": alert
+        }
+
+    @staticmethod
+    def process_approval(run_id: int, approve: bool, reason: str = None, rejected_by: str = "Client Manager"):
+        """
+        Facade adapter coordinating approval or rejection.
+        Maintained for backwards compatibility while delegating to functionally cohesive operations.
+        (Refactored under Chapter 8 to delegate to approve_run and reject_run).
+        """
         if approve:
-            # Load associated timesheets as domain objects to tie transitions to operations
-            ts_rows = TimesheetRepository.get_period_timesheets_for_approval(run.client_id, run.period_start, run.period_end)
-            timesheet_objs = [Timesheet.from_row(ts) for ts in ts_rows]
-
-            # 1. Approve domain model and lock associated timesheets via domain operations
-            res = run.approve(associated_timesheets=timesheet_objs)
-
-            # 2. Persist state machine transitions through repositories
-            PayrollRepository.update_approval_status(run_id, "Approved", approved_at=run.approved_at)
-            for ts in timesheet_objs:
-                TimesheetRepository.update_status(ts.timesheet_id, ts.status)
-
-            return {
-                "success": True,
-                "status": "Approved",
-                "approved_at": run.approved_at,
-                "timesheets_locked": res.get("timesheets_locked", len(timesheet_objs)),
-                "message": "Payroll Run approved. All associated timesheets locked."
-            }
+            return PayrollService.approve_run(run_id=run_id)
         else:
-            # Rejection flow (Alternative Flow 3a)
-            alert = run.reject(reason=reason, rejected_by=rejected_by)
-            PayrollRepository.update_approval_status(run_id, "Rejected", rejection_reason=run.rejection_reason)
-            return {
-                "success": False,
-                "status": "Rejected",
-                "rejection_reason": run.rejection_reason,
-                "alert": alert
-            }
+            return PayrollService.reject_run(run_id=run_id, reason=reason, rejected_by=rejected_by)
 
     @staticmethod
     def resubmit_for_approval(run_id: int):
@@ -219,12 +254,13 @@ class PayrollService:
             # Remove prior slips for this year and employee to ensure idempotency
             PayrollRepository.delete_tax_slips_for_employee_year(emp_id, tax_year)
 
-            # 2a. Federal T4 Tax Slip
+            # 2a. Federal T4 Tax Slip (Associated with CRA - Milestone 3 Feedback)
             t4_slip = TaxSlip(
                 slip_id=0, employee_id=emp_id, tax_year=tax_year,
                 slip_type="T4", box_employment_income=gross,
                 box_income_tax_deducted=fed_tax, box_cpp_qpp_contributions=qpp,
-                box_ei_premiums=ei, box_qpip_premiums=qpip
+                box_ei_premiums=ei, box_qpip_premiums=qpip,
+                government_agency="CRA"
             )
             t4_id = PayrollRepository.save_tax_slip(t4_slip)
             t4_slip.slip_id = t4_id
@@ -232,12 +268,13 @@ class PayrollService:
             t4_dict["employee_name"] = emp_name
             created_slips.append(t4_dict)
 
-            # 2b. Quebec Releve 1 (RL-1) Tax Slip
+            # 2b. Quebec Releve 1 (RL-1) Tax Slip (Associated with Revenu Quebec - Milestone 3 Feedback)
             rl1_slip = TaxSlip(
                 slip_id=0, employee_id=emp_id, tax_year=tax_year,
                 slip_type="Releve_1", box_employment_income=gross,
                 box_income_tax_deducted=qc_tax, box_cpp_qpp_contributions=qpp,
-                box_ei_premiums=ei, box_qpip_premiums=qpip
+                box_ei_premiums=ei, box_qpip_premiums=qpip,
+                government_agency="Revenu_Quebec"
             )
             rl1_id = PayrollRepository.save_tax_slip(rl1_slip)
             rl1_slip.slip_id = rl1_id

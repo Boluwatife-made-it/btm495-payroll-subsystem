@@ -78,7 +78,7 @@ INSERT INTO payroll_runs (run_id, client_id, period_start, period_end, run_date,
 -- Proves Use Case 4 Dual CRA and RQ Remittance with confirmation tokens
 -- ------------------------------------------------------------------------------
 INSERT INTO statutory_remittances (remittance_id, run_id, remittance_period, cra_federal_tax, cra_ei_deduction, cra_total_remitted, cra_confirmation_number, rq_provincial_tax, rq_qpp_deduction, rq_qpip_deduction, rq_total_remitted, rq_confirmation_number, status) VALUES
-(1, 1, '2026-10', 941.25, 104.17, 1045.42, 'CRA-CONF-2026-98214-OK', 941.25, 341.99, 30.75, 1313.99, 'RQ-BATCH-2026-QC-44109', 'Acknowledged');
+(1, 1, '2026-10', 941.25, 104.17, 1045.42, NULL, 941.25, 341.99, 30.75, 1313.99, NULL, 'Calculated');
 
 -- ------------------------------------------------------------------------------
 -- 10. SEED PAY STUBS (Receipts for Employees 1 & 2 from Run #1)
@@ -89,7 +89,17 @@ INSERT INTO pay_stubs (stub_id, run_id, employee_id, pay_period_start, pay_perio
 
 -- ------------------------------------------------------------------------------
 -- 11. SEED TAX SLIPS (Sample 2025 Prior Year T4 and Releve 1)
+-- Associates each slip explicitly with CRA and Revenu Quebec
 -- ------------------------------------------------------------------------------
-INSERT INTO tax_slips (slip_id, employee_id, tax_year, slip_type, box_employment_income, box_income_tax_deducted, box_cpp_qpp_contributions, box_ei_premiums, box_qpip_premiums) VALUES
-(1, 1, 2025, 'T4', 79040.00, 11856.00, 4038.40, 1049.12, 0.00),
-(2, 1, 2025, 'Releve_1', 79040.00, 11856.00, 4038.40, 0.00, 387.30);
+INSERT INTO tax_slips (slip_id, employee_id, tax_year, slip_type, government_agency, box_employment_income, box_income_tax_deducted, box_cpp_qpp_contributions, box_ei_premiums, box_qpip_premiums) VALUES
+(1, 1, 2025, 'T4', 'CRA', 79040.00, 11856.00, 4038.40, 1049.12, 0.00),
+(2, 1, 2025, 'Releve_1', 'Revenu_Quebec', 79040.00, 11856.00, 4038.40, 0.00, 387.30);
+
+-- ------------------------------------------------------------------------------
+-- 12. SEED ATTENDANCE RECORDS (Daily Shift Parts Composing Timesheet #3)
+-- Demonstrates Whole-Part Composition (Timesheet ◆-> AttendanceRecord)
+-- ------------------------------------------------------------------------------
+INSERT INTO attendance_records (record_id, timesheet_id, work_date, regular_hours, overtime_hours, activity_notes) VALUES
+(1, 3, '2026-10-01', 8.00, 0.00, 'Fleet dispatching and logistics routing'),
+(2, 3, '2026-10-02', 8.00, 2.00, 'Emergency warehouse rerouting shift'),
+(3, 3, '2026-10-03', 8.00, 0.00, 'Standard fleet coordination');

@@ -189,13 +189,14 @@ CREATE TABLE pay_stubs (
 
 -- ------------------------------------------------------------------------------
 -- 11. TAX_SLIPS TABLE (Use Case 5 Supporting Entity: Year-End T4 & Releve 1)
--- End-of-year tax slip compilation.
+-- End-of-year tax slip compilation. Explicitly associates with GovernmentAgency.
 -- ------------------------------------------------------------------------------
 CREATE TABLE tax_slips (
     slip_id INTEGER PRIMARY KEY,
     employee_id INTEGER NOT NULL,
     tax_year INTEGER NOT NULL,
     slip_type VARCHAR(20) NOT NULL CHECK (slip_type IN ('T4', 'Releve_1')),
+    government_agency VARCHAR(50) NOT NULL DEFAULT 'CRA',
     box_employment_income NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     box_income_tax_deducted NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     box_cpp_qpp_contributions NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
@@ -203,6 +204,20 @@ CREATE TABLE tax_slips (
     box_qpip_premiums NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE
+);
+
+-- ------------------------------------------------------------------------------
+-- 12. ATTENDANCE_RECORDS TABLE (Use Case 2 Component Entity: Daily Work Shifts)
+-- Represents daily entries composing a bi-weekly Timesheet (Whole-Part Composition).
+-- ------------------------------------------------------------------------------
+CREATE TABLE attendance_records (
+    record_id INTEGER PRIMARY KEY,
+    timesheet_id INTEGER NOT NULL,
+    work_date DATE NOT NULL,
+    regular_hours NUMERIC(6, 2) NOT NULL DEFAULT 0.00,
+    overtime_hours NUMERIC(6, 2) NOT NULL DEFAULT 0.00,
+    activity_notes VARCHAR(255),
+    FOREIGN KEY (timesheet_id) REFERENCES timesheets(timesheet_id) ON DELETE CASCADE
 );
 
 -- ------------------------------------------------------------------------------

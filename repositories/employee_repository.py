@@ -33,6 +33,41 @@ class EmployeeRepository:
         return db.query_one(sql, (employee_id,))
 
     @staticmethod
+    def get_employee_profile(employee_id: int):
+        """
+        Fetches an individual employee profile aggregate, handling 0..1 optional BankAccount.
+        Directly satisfies Milestone 3 Feedback on employee records lacking bank accounts.
+        """
+        sql = """
+            SELECT e.*, b.institution_number, b.transit_number, b.account_number, b.account_type,
+                   j.job_title, j.department, j.employment_type, j.hourly_rate, j.base_salary,
+                   c.pay_frequency, c.overtime_multiplier
+            FROM employees e
+            LEFT JOIN bank_accounts b ON e.employee_id = b.employee_id
+            LEFT JOIN job_information j ON e.employee_id = j.employee_id
+            LEFT JOIN compensation_structures c ON e.employee_id = c.employee_id
+            WHERE e.employee_id = ?
+        """
+        r = db.query_one(sql, (employee_id,))
+        if not r:
+            return None
+        has_bank = bool(r.get("institution_number") and r.get("transit_number"))
+        bank = BankAccount.from_row(r) if has_bank else None
+        job = JobInformation.from_row(r)
+        return {
+            "employee_id": r["employee_id"],
+            "client_id": r["client_id"],
+            "full_name": Employee.format_full_name(r["first_name"], r["last_name"]),
+            "email": r["email"],
+            "phone": r["phone"],
+            "hire_date": r["hire_date"],
+            "status": r["status"],
+            "job": job.to_dict(),
+            "bank": bank.to_dict() if bank else None,
+            "has_direct_deposit": bank is not None
+        }
+
+    @staticmethod
     def save_employee_bundle(employee: Employee, bank: BankAccount, job: JobInformation, comp: CompensationStructure) -> int:
         """
         Persists a full employee onboarding aggregate across 4 related tables
@@ -47,12 +82,13 @@ class EmployeeRepository:
         )
         employee.employee_id = emp_id
 
-        # 2. Insert BankAccount entity
-        db.execute(
-            """INSERT INTO bank_accounts (employee_id, institution_number, transit_number, account_number, account_type)
-               VALUES (?, ?, ?, ?, ?)""",
-            (emp_id, bank.institution_number, bank.transit_number, bank.account_number, bank.account_type)
-        )
+        # 2. Insert BankAccount entity (Optional 0..1 Multiplicity per Milestone 3 Feedback)
+        if bank is not None:
+            db.execute(
+                """INSERT INTO bank_accounts (employee_id, institution_number, transit_number, account_number, account_type)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (emp_id, bank.institution_number, bank.transit_number, bank.account_number, bank.account_type)
+            )
 
         # 3. Insert JobInformation entity
         db.execute(

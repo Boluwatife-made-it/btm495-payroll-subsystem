@@ -7,6 +7,7 @@ Coordinates with RemittanceRepository for Data Access Management (Chapter 7 C.5)
 
 from models.statutory_remittance import StatutoryRemittance
 from repositories.remittance_repository import RemittanceRepository
+from repositories.payroll_repository import PayrollRepository
 
 class RemittanceService:
     @staticmethod
@@ -26,6 +27,13 @@ class RemittanceService:
             raise ValueError(f"Statutory Remittance #{remittance_id} not found.")
 
         remittance = StatutoryRemittance.from_row(row)
+        run_row = PayrollRepository.get_run_by_id(remittance.run_id)
+        if run_row and run_row.get("approval_status") == "Rejected":
+            raise ValueError(
+                f"Invalid state: Cannot transmit statutory remittance #{remittance_id} "
+                f"while associated Payroll Run #{remittance.run_id} is 'Rejected'."
+            )
+
         result = remittance.transmit(simulate_timeout=simulate_timeout)
 
         # Update database with resulting status and confirmation tokens via repository

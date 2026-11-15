@@ -1,6 +1,7 @@
 """
 BankAccount Domain Model (Use Case 1: Direct Deposit Banking)
 Encapsulates direct deposit routing validation and account number masking.
+Aligns with Chapter 8: Information Hiding and Class Invariants.
 """
 
 class BankAccount:
@@ -8,6 +9,12 @@ class BankAccount:
 
     def __init__(self, account_id: int, employee_id: int, institution_number: str,
                  transit_number: str, account_number: str, account_type: str = "Checking"):
+        """
+        Class Invariants (Chapter 8, Part F):
+        - institution_number must be exactly 3 digits
+        - transit_number must be exactly 5 digits
+        - account_type must be in VALID_TYPES
+        """
         self.account_id = int(account_id)
         self.employee_id = int(employee_id)
         self.institution_number = str(institution_number).strip().zfill(3)
@@ -15,7 +22,7 @@ class BankAccount:
         self.account_number = str(account_number).strip()
 
         if account_type not in self.VALID_TYPES:
-            raise ValueError(f"Invalid account type '{account_type}'. Must be one of {self.VALID_TYPES}")
+            raise ValueError(f"Class invariant violation: Invalid account type '{account_type}'. Must be one of {self.VALID_TYPES}")
         self.account_type = account_type
 
     @classmethod
@@ -31,23 +38,37 @@ class BankAccount:
         )
 
     def validate_routing(self) -> bool:
-        """Verifies Canadian banking standard: 3 digits institution + 5 digits transit."""
+        """
+        Contract Specification (Chapter 8, Part F):
+        - Responsibilities: Verifies Canadian CPA standard (3-digit institution + 5-digit transit).
+        - Preconditions: None.
+        - Postconditions: Returns True if routing format is compliant, False otherwise.
+        """
         return (len(self.institution_number) == 3 and self.institution_number.isdigit() and
                 len(self.transit_number) == 5 and self.transit_number.isdigit())
 
     def get_masked_account(self) -> str:
-        """Returns masked account number (e.g., ****4567) to secure financial data."""
+        """
+        Contract Specification (Chapter 8, Part F):
+        - Responsibilities: Encapsulates account number masking to enforce strict information hiding.
+        - Preconditions: account_number is assigned.
+        - Postconditions: Returns masked string preserving only terminal 4 digits.
+        """
         if len(self.account_number) <= 4:
             return "****"
         return f"****{self.account_number[-4:]}"
 
     def to_dict(self) -> dict:
+        """
+        Serializes banking summary for presentation layer.
+        Information Hiding Rule (Chapter 8, Slide 4 & 16):
+        Raw account number is strictly omitted to prevent confidential financial data leakage.
+        """
         return {
             "account_id": self.account_id,
             "employee_id": self.employee_id,
             "institution_number": self.institution_number,
             "transit_number": self.transit_number,
-            "account_number": self.account_number,
             "masked_account": self.get_masked_account(),
             "account_type": self.account_type,
             "is_valid_routing": self.validate_routing()

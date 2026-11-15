@@ -1,6 +1,9 @@
 """
 Employee Domain Model (Use Case 1: Manage Employee Information)
 Master record for individual client personnel.
+Aligns with Dennis, Wixom & Tegarden (Chapter 5: Structural Modeling):
+- Multiplicity: Employee (1) <-> (0..1) BankAccount (Optional Direct Deposit).
+- New or incomplete employee records can be created before banking details are assigned.
 """
 
 class Employee:
@@ -8,7 +11,7 @@ class Employee:
 
     def __init__(self, employee_id: int, client_id: int, first_name: str, 
                  last_name: str, email: str, phone: str, hire_date: str, 
-                 status: str = "Active"):
+                 status: str = "Active", bank_account = None):
         self.employee_id = int(employee_id)
         self.client_id = int(client_id)
         self.first_name = str(first_name)
@@ -16,6 +19,7 @@ class Employee:
         self.email = str(email)
         self.phone = str(phone)
         self.hire_date = str(hire_date)
+        self.bank_account = bank_account
         
         if status not in self.VALID_STATUSES:
             raise ValueError(f"Invalid status '{status}'. Must be one of {self.VALID_STATUSES}")
@@ -29,6 +33,14 @@ class Employee:
     def get_full_name(self) -> str:
         """Returns the formatted full name of the employee."""
         return self.format_full_name(self.first_name, self.last_name)
+
+    def assign_bank_account(self, bank_account) -> None:
+        """Assigns direct deposit banking coordinates (navigating 0..1 multiplicity)."""
+        self.bank_account = bank_account
+
+    def has_direct_deposit(self) -> bool:
+        """Evaluates whether employee has direct deposit active (0..1 BankAccount relationship)."""
+        return self.bank_account is not None
 
     @classmethod
     def from_row(cls, row: dict) -> "Employee":
@@ -61,7 +73,9 @@ class Employee:
             "email": self.email,
             "phone": self.phone,
             "hire_date": self.hire_date,
-            "status": self.status
+            "status": self.status,
+            "has_direct_deposit": self.has_direct_deposit(),
+            "disbursement_method": "Direct_Deposit" if self.has_direct_deposit() else "Cheque"
         }
 
     def __repr__(self) -> str:

@@ -11,7 +11,9 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from database.db import db
 from models.timesheet import Timesheet
-from models.payroll_run import PayrollRun
+from models.payroll_run import PayrollRun, PayStub, TaxSlip
+from models.government_agency import GovernmentAgency
+from models.attendance_record import AttendanceRecord
 from models.employee import Employee
 from models.bank_account import BankAccount
 from models.job_information import JobInformation
@@ -106,7 +108,14 @@ def run_tests():
     # TEST 4: Quebec Dual Statutory Remittance & CRA/RQ Tokens (Use Case 4)
     # ------------------------------------------------------------------
     print("\n[TEST 4] Verifying UC4: Quebec Dual Remittance & Gateway Tokens...")
-    # Transmit remittance for Run #1
+    # Test Alternative Flow 7a first (Calculated -> Failed_Timeout)
+    remit_timeout = RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=True)
+    assert remit_timeout["success"] is False
+    assert remit_timeout["status"] == "Failed_Timeout"
+    assert "Alt Flow 7a" in remit_timeout["alert"]
+    print(f"  --> PASS: UC4 Alternate Flow 7a Handled: '{remit_timeout['alert']}'")
+
+    # Retry transmission for Run #1 (Failed_Timeout -> Acknowledged)
     remit_res = RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=False)
     assert remit_res["success"] is True
     assert remit_res["status"] == "Acknowledged"
@@ -114,13 +123,6 @@ def run_tests():
     assert "RQ-BATCH-2026-QC" in remit_res["rq_confirmation"]
     print(f"  --> PASS: CRA Federal Confirmation: {remit_res['cra_confirmation']}")
     print(f"  --> PASS: Revenu Quebec Confirmation: {remit_res['rq_confirmation']}")
-
-    # Test Alternative Flow 7a: Gateway Timeout
-    remit_timeout = RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=True)
-    assert remit_timeout["success"] is False
-    assert remit_timeout["status"] == "Failed_Timeout"
-    assert "Alt Flow 7a" in remit_timeout["alert"]
-    print(f"  --> PASS: UC4 Alternate Flow 7a Handled: '{remit_timeout['alert']}'")
 
     # ------------------------------------------------------------------
     # TEST 5: Payroll Approval Workflow & Rejection Alert Banner (Use Case 5)
@@ -404,9 +406,225 @@ def run_tests():
     assert len(runs) >= 1
     print(f"  --> PASS: PayrollRepository encapsulated SQL queries ({len(runs)} pay runs returned).")
 
+    # ------------------------------------------------------------------
+    # TEST 9: Chapter 8 Class & Method Design (Contracts, Invariants & Encapsulation)
+    # ------------------------------------------------------------------
+    print("\n[TEST 9] Verifying Chapter 8: Contracts, Invariants, Information Hiding & Functional Cohesion...")
+
+    # 1. Precondition Enforcement: Negative wage rates blocked
+    job_spec = JobInformation(
+        job_id=99, employee_id=1, job_title="Coordinator", department="Fleet",
+        employment_type="Full-Time", base_salary=0.0, hourly_rate=25.0
+    )
+    try:
+        job_spec.update_hourly_rate(new_rate=-10.0, reason="Invalid Adjustment", authorized_by="Auditor")
+        assert False, "Contract violation: Negative wage rate was accepted without error!"
+    except ValueError as e:
+        assert "strictly greater than 0" in str(e)
+        print(f"  --> PASS: Precondition guard blocked negative wage rate: '{e}'")
+
+    # Precondition: Empty reason blocked
+    try:
+        job_spec.update_hourly_rate(new_rate=30.0, reason="", authorized_by="Auditor")
+        assert False, "Contract violation: Blank justification reason accepted!"
+    except ValueError as e:
+        assert "justification reason is required" in str(e)
+        print(f"  --> PASS: Precondition guard blocked blank wage justification: '{e}'")
+
+    # Derived Attribute Optimization: Annualized effective rate computation (Move 5)
+    salaried_job = JobInformation(
+        job_id=100, employee_id=2, job_title="Operations Director", department="Executive",
+        employment_type="Full-Time", base_salary=104000.0, hourly_rate=0.0
+    )
+    assert salaried_job.get_effective_hourly_rate() == 50.0  # 104,000 / 2,080 standard hours
+    print(f"  --> PASS: Derived Attribute Optimization confirmed: 104,000 base salary -> {salaried_job.get_effective_hourly_rate()} CAD/hr.")
+
+    # 2. Timesheet Preconditions & Invariants: Negative hours rejected
+    ts_spec = Timesheet(timesheet_id=101, employee_id=1, period_start="2026-11-01", period_end="2026-11-15", status="Draft")
+    try:
+        ts_spec.update_hours(regular_hours=-20.0, overtime_hours=5.0)
+        assert False, "Contract violation: Negative hours accepted!"
+    except ValueError as e:
+        assert "cannot be negative" in str(e)
+        print(f"  --> PASS: Precondition guard blocked negative hours in Timesheet: '{e}'")
+
+    # Derived Total Hours verification
+    ts_spec.update_hours(regular_hours=40.0, overtime_hours=7.5)
+    assert ts_spec.calculate_total_hours() == 47.5
+    print(f"  --> PASS: Derived Attribute Optimization confirmed: 40.0 reg + 7.5 ot -> {ts_spec.calculate_total_hours()} total hours.")
+
+    # 3. Information Hiding / Encapsulation: Raw bank account number omitted from public dictionary
+    bank_spec = BankAccount(
+        account_id=55, employee_id=1, institution_number="001",
+        transit_number="12345", account_number="987654321", account_type="Checking"
+    )
+    bank_dict = bank_spec.to_dict()
+    assert "account_number" not in bank_dict, "Encapsulation breach: Raw account number exposed in public dictionary!"
+    assert bank_dict["masked_account"] == "****4321"
+    print("  --> PASS: Chapter 8 Information Hiding Verified: Raw bank account omitted from public serialization; masked string preserved (****4321).")
+
+    # 4. Method Cohesion: Direct functional operations (approve_run and reject_run) without control coupling flags
+    # Resubmit run 1 to Pending_Approval
+    PayrollRepository.update_approval_status(1, "Pending_Approval")
+    direct_reject = PayrollService.reject_run(run_id=1, reason="Audit check on hours", rejected_by="QA Lead")
+    assert direct_reject["status"] == "Rejected"
+    assert "Audit check on hours" in direct_reject["alert"]["reason"]
+    print(f"  --> PASS: Functional Method Cohesion verified: reject_run invoked without control flags.")
+
+    # Resubmit and directly invoke approve_run
+    PayrollService.resubmit_for_approval(run_id=1)
+    direct_approve = PayrollService.approve_run(run_id=1)
+    assert direct_approve["status"] == "Approved"
+    print(f"  --> PASS: Functional Method Cohesion verified: approve_run invoked directly without control flags.")
+
+    # ------------------------------------------------------------------
+    # TEST 10: Milestone 3 Professor Feedback Structural Remediation
+    # ------------------------------------------------------------------
+    print("\n[TEST 10] Verifying Milestone 3 Feedback Structural Fixes...")
+
+    # Fix 1: TaxSlip <-> GovernmentAgency Association
+    t4_slip = TaxSlip(
+        slip_id=1, employee_id=1, tax_year=2026, slip_type="T4",
+        box_employment_income=50000.0, box_income_tax_deducted=7500.0,
+        box_cpp_qpp_contributions=2700.0, box_ei_premiums=830.0,
+        box_qpip_premiums=0.0
+    )
+    rl1_slip = TaxSlip(
+        slip_id=2, employee_id=1, tax_year=2026, slip_type="RL-1",
+        box_employment_income=50000.0, box_income_tax_deducted=7500.0,
+        box_cpp_qpp_contributions=2700.0, box_ei_premiums=0.0,
+        box_qpip_premiums=247.0
+    )
+    assert t4_slip.government_agency == "CRA"
+    assert t4_slip.get_governing_agency().agency_name == "Canada Revenue Agency"
+    assert rl1_slip.government_agency == "Revenu_Quebec"
+    assert rl1_slip.get_governing_agency().agency_name == "Revenu Quebec"
+    print("  --> PASS: Fix 1 Verified: TaxSlip explicitly associates with GovernmentAgency (T4 -> CRA, RL-1 -> RQ).")
+
+    # Fix 2: Whole-Part Composition (Timesheet -> AttendanceRecord and PayrollRun -> PayStub)
+    # 2a. Timesheet ◆-> AttendanceRecord
+    ts_comp = Timesheet(timesheet_id=201, employee_id=1, period_start="2026-11-01", period_end="2026-11-15", status="Draft")
+    rec1 = AttendanceRecord(record_id=1, timesheet_id=0, work_date="2026-11-02", regular_hours=8.0, overtime_hours=2.0, activity_notes="Day 1 shift")
+    rec2 = AttendanceRecord(record_id=2, timesheet_id=0, work_date="2026-11-03", regular_hours=7.5, overtime_hours=0.0, activity_notes="Day 2 shift")
+    ts_comp.add_attendance_record(rec1)
+    ts_comp.add_attendance_record(rec2)
+    assert rec1.timesheet_id == 201, "Part must inherit parent Timesheet ID on composition!"
+    assert len(ts_comp.attendance_records) == 2
+    assert ts_comp.regular_hours == 15.5
+    assert ts_comp.overtime_hours == 2.0
+    assert ts_comp.calculate_total_hours() == 17.5
+
+    # Tampering protection: locked timesheet prevents adding records
+    ts_comp.submit()
+    ts_comp.approve()
+    ts_comp.lock()
+    try:
+        rec3 = AttendanceRecord(record_id=3, timesheet_id=0, work_date="2026-11-04", regular_hours=8.0)
+        ts_comp.add_attendance_record(rec3)
+        assert False, "Whole-Part integrity violation: Added record to locked timesheet!"
+    except PermissionError as e:
+        assert "Cannot add attendance records to a locked timesheet" in str(e)
+        print(f"  --> PASS: Fix 2a Verified: Timesheet ◆-> AttendanceRecord Whole-Part composition enforced. Tampering locked: '{e}'")
+
+    # 2b. PayrollRun ◆-> PayStub
+    run_comp = PayrollRun(run_id=50, client_id=101, period_start="2026-11-01", period_end="2026-11-15")
+    stub1 = PayStub.calculate(employee_id=1, regular_hours=40.0, overtime_hours=0.0, hourly_rate=25.0, base_salary=0.0, overtime_multiplier=1.5, period_start="2026-11-01", period_end="2026-11-15")
+    stub2 = PayStub.calculate(employee_id=2, regular_hours=0.0, overtime_hours=0.0, hourly_rate=0.0, base_salary=104000.0, overtime_multiplier=1.5, period_start="2026-11-01", period_end="2026-11-15")
+    run_comp.add_stub(stub1)
+    run_comp.add_stub(stub2)
+    assert stub1.run_id == 50
+    assert len(run_comp.pay_stubs) == 2
+    assert run_comp.total_gross == round(stub1.gross_pay + stub2.gross_pay, 2)
+    assert run_comp.total_net == round(stub1.net_pay + stub2.net_pay, 2)
+
+    # Reset/cascade lifecycle
+    run_comp.clear_stubs()
+    assert len(run_comp.pay_stubs) == 0
+    assert run_comp.total_gross == 0.0
+    assert run_comp.total_net == 0.0
+    print("  --> PASS: Fix 2b Verified: PayrollRun ◆-> PayStub Whole-Part composition lifecycle enforced.")
+
+    # Fix 3: Employee (1) <-> (0..1) BankAccount Optionality
+    new_emp_result = EmployeeService.create_employee(
+        client_id=101,
+        first_name="Jordan",
+        last_name="Lee",
+        email="jordan.lee@apexlogistics.ca",
+        phone="514-555-0199",
+        hire_date="2026-11-05",
+        job_title="Junior Analyst",
+        department="Finance",
+        employment_type="Full-Time",
+        hourly_rate=28.00,
+        base_salary=0.0,
+        pay_frequency="Bi-Weekly",
+        include_bank=False  # Simulates new hire onboarding prior to submitting direct deposit void cheque
+    )
+    jordan_id = new_emp_result["employee_id"]
+    jordan_profile = EmployeeRepository.get_employee_profile(jordan_id)
+    assert jordan_profile["bank"] is None, "Incomplete employee profile must allow 0..1 optional bank account!"
+    assert jordan_profile["has_direct_deposit"] is False
+    print(f"  --> PASS: Fix 3 Verified: Employee 1 <-> 0..1 BankAccount optionality verified for new hire (ID #{jordan_id}).")
+
+    # ------------------------------------------------------------------
+    # TEST 11: 2026-11-02 Design & Security Review Regression Checks (D1, D2, D3, S3)
+    # ------------------------------------------------------------------
+    print("\n[TEST 11] Verifying Design & Security Review Regression Guards (D1, D2, D3, S3)...")
+
+    # Check 1 (D1): Cannot calculate a second payroll run for the same client and period while an active run exists
+    try:
+        PayrollService.calculate_new_run(client_id=102, period_start="2026-10-01", period_end="2026-10-15")
+        assert False, "D1 regression: Allowed duplicate payroll run calculation for the same period!"
+    except ValueError as e:
+        assert "Duplicate payroll run blocked" in str(e)
+        print(f"  --> PASS: D1 Guard Verified: Duplicate period calculation blocked: '{e}'")
+
+    # Check 1b (D1): Timesheet.lock() rejects already-locked timesheets via VALID_TRANSITIONS
+    locked_ts = Timesheet(timesheet_id=901, employee_id=1, period_start="2026-10-01", period_end="2026-10-15", status="Locked")
+    try:
+        locked_ts.lock()
+        assert False, "D1 regression: Timesheet.lock() succeeded on an already-locked timesheet!"
+    except ValueError as e:
+        assert "Cannot lock timesheet" in str(e)
+        print(f"  --> PASS: D1 Guard Verified: Direct lock() on 'Locked' timesheet blocked: '{e}'")
+
+    # Check 2 (D2): Cannot edit hours on a Submitted timesheet after run calculation
+    try:
+        TimesheetService.update_hours(timesheet_id=4, regular_hours=200.0, overtime_hours=0.0)
+        assert False, "D2 regression: Allowed editing hours on a 'Submitted' timesheet!"
+    except ValueError as e:
+        assert "Only 'Draft' timesheets can be edited" in str(e)
+        print(f"  --> PASS: D2 Guard Verified: Editing 'Submitted' timesheet blocked: '{e}'")
+
+    # Check 3 (D3a): Rejecting a run blocks transmitting its statutory remittance
+    PayrollService.reject_run(run_id=sal_run["run_id"], reason="Disputed salaried period dates", rejected_by="Client Manager")
+    sal_remit = RemittanceService.get_remittance_by_run(sal_run["run_id"])
+    try:
+        RemittanceService.transmit_remittance(remittance_id=sal_remit["remittance_id"], simulate_timeout=False)
+        assert False, "D3 regression: Transmitted remittance for a Rejected payroll run!"
+    except ValueError as e:
+        assert "is 'Rejected'" in str(e)
+        print(f"  --> PASS: D3a Guard Verified: Remittance transmission blocked on Rejected run: '{e}'")
+
+    # Check 4 (D3b): Cannot re-transmit an already Acknowledged remittance
+    try:
+        RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=False)
+        assert False, "D3 regression: Re-transmitted an already 'Acknowledged' remittance!"
+    except ValueError as e:
+        assert "Cannot transmit remittance in 'Acknowledged' status" in str(e)
+        print(f"  --> PASS: D3b Guard Verified: Duplicate transmission of 'Acknowledged' remittance blocked: '{e}'")
+
+    # Check 5 (S3): Service-level wage update rejects negative or zero rates
+    try:
+        CompensationService.update_employee_wage(employee_id=1, new_rate=-50.0, reason="Test negative rate", authorized_by="anyone")
+        assert False, "S3 regression: Service accepted negative wage rate!"
+    except ValueError as e:
+        assert "strictly greater than 0" in str(e)
+        print(f"  --> PASS: S3 Guard Verified: Service-level negative wage update blocked: '{e}'")
+
     print("\n==================================================================")
     print(" ALL INTEGRATION TESTS PASSED: 100% SUCCESS")
-    print(" ALL 5 USE CASES, DOMAIN REFACTORS & GUARDS VERIFIED")
+    print(" ALL 5 USE CASES, DOMAIN REFACTORS, CH 8 CONTRACTS & M3 FIXES VERIFIED")
     print("==================================================================")
 
 if __name__ == "__main__":

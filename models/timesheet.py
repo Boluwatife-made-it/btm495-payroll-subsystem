@@ -1,20 +1,43 @@
 """
 Timesheet Domain Model (Use Case 2: Track Time & Attendance)
-Enforces work duration logging and post-approval timesheet lockout.
+Enforces work duration logging, attendance record composition, and post-approval timesheet lockout.
+Aligns with Dennis, Wixom & Tegarden:
+- Chapter 5 & 8: Whole-Part Composition (Timesheet ◆-> AttendanceRecord).
+- Chapter 8: Preconditions, Postconditions, Class Invariants, and Derived Attributes.
 """
 
+try:
+    from .attendance_record import AttendanceRecord
+except ImportError:
+    from attendance_record import AttendanceRecord
+
 class Timesheet:
-    VALID_STATUSES = {"Draft", "Submitted", "Approved", "Locked"}
+    # Status constants to minimize convention connascence (Chapter 8, Slide 17)
+    STATUS_DRAFT = "Draft"
+    STATUS_SUBMITTED = "Submitted"
+    STATUS_APPROVED = "Approved"
+    STATUS_LOCKED = "Locked"
+
+    VALID_STATUSES = {STATUS_DRAFT, STATUS_SUBMITTED, STATUS_APPROVED, STATUS_LOCKED}
     VALID_TRANSITIONS = {
-        "Draft": {"Submitted"},
-        "Submitted": {"Approved", "Locked", "Draft"},
-        "Approved": {"Locked"},
-        "Locked": set()
+        STATUS_DRAFT: {STATUS_SUBMITTED},
+        STATUS_SUBMITTED: {STATUS_APPROVED, STATUS_LOCKED, STATUS_DRAFT},
+        STATUS_APPROVED: {STATUS_LOCKED},
+        STATUS_LOCKED: set()
     }
 
     def __init__(self, timesheet_id: int, employee_id: int, period_start: str,
                  period_end: str, regular_hours: float = 0.0, overtime_hours: float = 0.0,
-                 vacation_days: int = 0, sick_days: int = 0, status: str = "Draft"):
+                 vacation_days: int = 0, sick_days: int = 0, status: str = "Draft",
+                 attendance_records: list = None):
+        """
+        Class Invariants (Chapter 8, Part F):
+        - regular_hours >= 0.0
+        - overtime_hours >= 0.0
+        - vacation_days >= 0 and sick_days >= 0
+        - status must be member of VALID_STATUSES
+        - attendance_records: collection of AttendanceRecord parts composing this Whole
+        """
         self.timesheet_id = int(timesheet_id)
         self.employee_id = int(employee_id)
         self.period_start = str(period_start)
@@ -23,6 +46,12 @@ class Timesheet:
         self.overtime_hours = float(overtime_hours)
         self.vacation_days = int(vacation_days)
         self.sick_days = int(sick_days)
+        self.attendance_records = list(attendance_records or [])
+
+        if self.regular_hours < 0.0 or self.overtime_hours < 0.0:
+            raise ValueError(f"Class invariant violation: Hours cannot be negative (regular={self.regular_hours}, overtime={self.overtime_hours}).")
+        if self.vacation_days < 0 or self.sick_days < 0:
+            raise ValueError("Class invariant violation: Vacation and sick days cannot be negative.")
 
         if status not in self.VALID_STATUSES:
             raise ValueError(f"Invalid status '{status}'. Must be one of {self.VALID_STATUSES}")
@@ -44,42 +73,121 @@ class Timesheet:
         )
 
     def calculate_total_hours(self) -> float:
-        """Returns total hours logged."""
+        """
+        Derived Attribute Optimization (Chapter 8, Slide 23, Move 5):
+        Avoids redundant storage by computing total hours on demand.
+        Postcondition: Returns round(regular_hours + overtime_hours, 2).
+        """
         return round(self.regular_hours + self.overtime_hours, 2)
 
     def submit(self) -> bool:
-        """Transitions timesheet from Draft to Submitted."""
-        if self.status == "Locked":
+        """
+        Contract Specification (Chapter 8, Slide 25-26):
+        - Method: Timesheet.submit
+        - Class: Timesheet
+        - Clients: TimesheetService (UC2)
+        - Associated Use Case: UC2 (Track Time & Attendance)
+        - Preconditions:
+            1. self.status != "Locked"
+            2. self.status == "Draft"
+        - Postconditions:
+            1. self.status == "Submitted"
+            2. Returns True
+        """
+        if self.status == self.STATUS_LOCKED:
             raise PermissionError("Cannot modify or submit a locked timesheet.")
-        if self.status != "Draft":
+        if self.STATUS_SUBMITTED not in self.VALID_TRANSITIONS.get(self.status, set()):
             raise ValueError(f"Invalid transition: Cannot submit timesheet in '{self.status}' status. Only 'Draft' timesheets can be submitted.")
-        self.status = "Submitted"
+        self.status = self.STATUS_SUBMITTED
         return True
 
     def approve(self) -> bool:
-        """Transitions timesheet to Approved."""
-        if self.status == "Locked":
+        """
+        Contract Specification (Chapter 8, Slide 25-26):
+        - Method: Timesheet.approve
+        - Class: Timesheet
+        - Clients: TimesheetService / PayrollService (UC2 / UC5)
+        - Associated Use Case: UC2 / UC5
+        - Preconditions:
+            1. self.status != "Locked"
+            2. self.status == "Submitted"
+        - Postconditions:
+            1. self.status == "Approved"
+            2. Returns True
+        """
+        if self.status == self.STATUS_LOCKED:
             raise PermissionError("Timesheet is already locked.")
-        if self.status != "Submitted":
+        if self.STATUS_APPROVED not in self.VALID_TRANSITIONS.get(self.status, set()):
             raise ValueError(f"Invalid transition: Cannot approve timesheet in '{self.status}' status. Only 'Submitted' timesheets can be approved.")
-        self.status = "Approved"
+        self.status = self.STATUS_APPROVED
         return True
 
     def lock(self) -> bool:
-        """Enforces the post-approval lockout hedge."""
-        if self.status == "Locked":
-            return True  # Idempotent lock
-        if self.status not in {"Submitted", "Approved"}:
+        """
+        Contract Specification (Chapter 8, Slide 25-26):
+        - Method: Timesheet.lock
+        - Class: Timesheet
+        - Clients: PayrollRun.approve (UC5)
+        - Associated Use Case: UC5 (Approve Payroll)
+        - Preconditions:
+            1. self.status in {"Submitted", "Approved"}
+        - Postconditions:
+            1. self.status == "Locked"
+            2. Returns True
+        """
+        if self.STATUS_LOCKED not in self.VALID_TRANSITIONS.get(self.status, set()):
             raise ValueError(f"Invalid transition: Cannot lock timesheet in '{self.status}' status. Only 'Submitted' or 'Approved' timesheets can be locked.")
-        self.status = "Locked"
+        self.status = self.STATUS_LOCKED
         return True
 
     def update_hours(self, regular_hours: float, overtime_hours: float) -> bool:
-        """Updates work hours; strictly blocks tampering if timesheet is locked."""
-        if self.status == "Locked":
+        """
+        Contract Specification (Chapter 8, Slide 25-26):
+        - Method: Timesheet.update_hours
+        - Class: Timesheet
+        - Clients: TimesheetService (UC2)
+        - Associated Use Case: UC2 (Track Time & Attendance)
+        - Preconditions:
+            1. self.status == "Draft" (raises PermissionError if Locked, ValueError if Submitted/Approved)
+            2. regular_hours >= 0.0 and overtime_hours >= 0.0
+        - Postconditions:
+            1. self.regular_hours == round(float(regular_hours), 2)
+            2. self.overtime_hours == round(float(overtime_hours), 2)
+            3. Returns True
+        """
+        if self.status == self.STATUS_LOCKED:
             raise PermissionError("Tampering prevented: Cannot modify hours on a locked timesheet.")
-        self.regular_hours = round(float(regular_hours), 2)
-        self.overtime_hours = round(float(overtime_hours), 2)
+        if self.status != self.STATUS_DRAFT:
+            raise ValueError(f"Invalid state: Cannot modify hours when timesheet is in '{self.status}' status. Only 'Draft' timesheets can be edited.")
+        
+        reg = float(regular_hours)
+        ot = float(overtime_hours)
+        if reg < 0.0 or ot < 0.0:
+            raise ValueError(f"Precondition violation: Hours cannot be negative (regular={regular_hours}, overtime={overtime_hours}).")
+
+        self.regular_hours = round(reg, 2)
+        self.overtime_hours = round(ot, 2)
+        return True
+
+    def add_attendance_record(self, record: AttendanceRecord) -> bool:
+        """
+        Whole-Part Composition Operation (Chapter 5 & Chapter 8, Slide 21):
+        - Timesheet is the composite Whole; AttendanceRecord is the component Part.
+        - Part cannot exist without its owning Whole (assigns record.timesheet_id = self.timesheet_id).
+        - Preconditions:
+            1. self.status != 'Locked' (prevents tampering on locked timesheet).
+            2. record must be an AttendanceRecord instance.
+        - Postconditions:
+            1. record added to self.attendance_records.
+            2. self.regular_hours and self.overtime_hours incremented by record values (derived caching).
+        """
+        if self.status == self.STATUS_LOCKED:
+            raise PermissionError("Tampering prevented: Cannot add attendance records to a locked timesheet.")
+        
+        record.timesheet_id = self.timesheet_id
+        self.attendance_records.append(record)
+        self.regular_hours = round(self.regular_hours + record.regular_hours, 2)
+        self.overtime_hours = round(self.overtime_hours + record.overtime_hours, 2)
         return True
 
     def to_dict(self) -> dict:
@@ -94,7 +202,8 @@ class Timesheet:
             "vacation_days": self.vacation_days,
             "sick_days": self.sick_days,
             "status": self.status,
-            "is_locked": self.status == "Locked"
+            "is_locked": self.status == self.STATUS_LOCKED,
+            "attendance_records": [r.to_dict() for r in self.attendance_records]
         }
 
     def __repr__(self) -> str:
