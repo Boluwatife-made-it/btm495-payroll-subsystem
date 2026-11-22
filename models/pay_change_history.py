@@ -14,8 +14,17 @@ class PayChangeHistory:
         self.change_date = change_date or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.previous_rate = float(previous_rate)
         self.new_rate = float(new_rate)
-        self.change_reason = str(change_reason)
-        self.authorized_by = str(authorized_by)
+        if self.previous_rate < 0.0:
+            raise ValueError(f"Invalid previous_rate '{previous_rate}'. Cannot be negative.")
+        if self.new_rate <= 0.0:
+            raise ValueError(f"Invalid new_rate '{new_rate}'. Must be greater than zero.")
+
+        self.change_reason = str(change_reason).strip()
+        self.authorized_by = str(authorized_by).strip()
+        if not self.change_reason:
+            raise ValueError("change_reason is required for SOX compensation audit trails.")
+        if not self.authorized_by:
+            raise ValueError("authorized_by is required for SOX compensation audit trails.")
 
     @classmethod
     def from_row(cls, row: dict) -> "PayChangeHistory":

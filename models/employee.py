@@ -6,6 +6,79 @@ Aligns with Dennis, Wixom & Tegarden (Chapter 5: Structural Modeling):
 - New or incomplete employee records can be created before banking details are assigned.
 """
 
+from dataclasses import dataclass
+from typing import Optional
+
+
+@dataclass
+class EmployeeProfileUpdate:
+    """
+    Parameter Object encapsulating employee profile updates (Chapter 7 Factoring & Ch. 8 Coupling).
+    Eliminates fragile 13-scalar parameter chains across controller, service, and repository layers.
+    """
+    employee_id: int
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    status: Optional[str] = None
+    job_title: Optional[str] = None
+    department: Optional[str] = None
+    employment_type: Optional[str] = None
+    institution_number: Optional[str] = None
+    transit_number: Optional[str] = None
+    account_number: Optional[str] = None
+    account_type: Optional[str] = None
+
+    def __post_init__(self):
+        self.employee_id = int(self.employee_id)
+        for field_name in (
+            "first_name", "last_name", "email", "phone", "status",
+            "job_title", "department", "employment_type",
+            "institution_number", "transit_number", "account_number", "account_type"
+        ):
+            val = getattr(self, field_name)
+            if val is not None:
+                setattr(self, field_name, str(val).strip())
+
+    def has_employee_fields(self) -> bool:
+        return any(
+            getattr(self, field_name) is not None
+            for field_name in ("first_name", "last_name", "email", "phone", "status")
+        )
+
+    def has_bank_fields(self) -> bool:
+        """Returns True if any direct deposit coordinate was supplied in this update."""
+        return any(
+            val is not None and val != ""
+            for val in (self.institution_number, self.transit_number, self.account_number, self.account_type)
+        )
+
+    def has_job_fields(self) -> bool:
+        return any(
+            getattr(self, field_name) is not None
+            for field_name in ("job_title", "department", "employment_type")
+        )
+
+    @classmethod
+    def from_dict(cls, employee_id: int, data: dict) -> "EmployeeProfileUpdate":
+        return cls(
+            employee_id=int(employee_id),
+            first_name=data.get("first_name"),
+            last_name=data.get("last_name"),
+            email=data.get("email"),
+            phone=data.get("phone"),
+            status=data.get("status"),
+            job_title=data.get("job_title"),
+            department=data.get("department"),
+            employment_type=data.get("employment_type"),
+            institution_number=data.get("institution_number"),
+            transit_number=data.get("transit_number"),
+            account_number=data.get("account_number"),
+            account_type=data.get("account_type"),
+        )
+
+
 class Employee:
     VALID_STATUSES = {"Active", "On Leave", "Terminated"}
 
@@ -14,9 +87,15 @@ class Employee:
                  status: str = "Active", bank_account = None):
         self.employee_id = int(employee_id)
         self.client_id = int(client_id)
-        self.first_name = str(first_name)
-        self.last_name = str(last_name)
-        self.email = str(email)
+        self.first_name = str(first_name).strip()
+        self.last_name = str(last_name).strip()
+        if not self.first_name or not self.last_name:
+            raise ValueError("Employee first_name and last_name cannot be blank.")
+
+        self.email = str(email).strip()
+        if not self.email or "@" not in self.email or "." not in self.email.split("@")[-1]:
+            raise ValueError(f"Invalid employee email '{email}'. Must be a valid email address.")
+
         self.phone = str(phone)
         self.hire_date = str(hire_date)
         self.bank_account = bank_account

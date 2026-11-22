@@ -17,8 +17,16 @@ class CompensationStructure:
         self.pay_frequency = pay_frequency
 
         self.overtime_multiplier = float(overtime_multiplier)
+        if self.overtime_multiplier < 1.0:
+            raise ValueError(f"Invalid overtime_multiplier '{overtime_multiplier}'. Must be at least 1.0.")
+
         self.bonus_rate = float(bonus_rate)
+        if self.bonus_rate < 0.0:
+            raise ValueError(f"Invalid bonus_rate '{bonus_rate}'. Cannot be negative.")
+
         self.commission_rate = float(commission_rate)
+        if self.commission_rate < 0.0:
+            raise ValueError(f"Invalid commission_rate '{commission_rate}'. Cannot be negative.")
 
     @classmethod
     def from_row(cls, row: dict) -> "CompensationStructure":
@@ -32,17 +40,57 @@ class CompensationStructure:
             commission_rate=float(row.get("commission_rate", 0.0) or 0.0)
         )
 
-    def calculate_gross(self, regular_hours: float, overtime_hours: float, hourly_rate: float) -> dict:
-        """Calculates itemized regular earnings, overtime premium, and total gross pay."""
-        reg_earnings = round(float(regular_hours) * float(hourly_rate), 2)
-        ot_rate = round(float(hourly_rate) * self.overtime_multiplier, 2)
-        ot_earnings = round(float(overtime_hours) * ot_rate, 2)
-        total_gross = round(reg_earnings + ot_earnings + self.bonus_rate + self.commission_rate, 2)
+    @staticmethod
+    def calculate_hours_earnings(regular_hours: float, overtime_hours: float, hourly_rate: float,
+                                 base_salary: float = 0.0, overtime_multiplier: float = 1.50) -> dict:
+        """
+        Single source of truth for regular and overtime earnings math
+        (eliminates Chapter 8 Algorithm Connascence between CompensationStructure and PayStub).
+        """
+        reg_hrs = float(regular_hours or 0.0)
+        ot_hrs = float(overtime_hours or 0.0)
+        rate = float(hourly_rate or 0.0)
+        base_sal = float(base_salary or 0.0)
+        ot_mult = float(overtime_multiplier or 1.50)
+
+        if reg_hrs < 0 or ot_hrs < 0 or rate < 0 or base_sal < 0:
+            raise ValueError("Hours, hourly_rate, and base_salary cannot be negative.")
+        if ot_mult < 1.0:
+            raise ValueError("overtime_multiplier must be at least 1.0.")
+
+        if rate > 0:
+            reg_earnings = round(reg_hrs * rate, 2)
+        elif base_sal > 0:
+            reg_earnings = round(base_sal / 26.0, 2)
+        else:
+            reg_earnings = 0.0
+
+        ot_rate = round(rate * ot_mult, 2) if rate > 0 else 0.0
+        ot_earnings = round(ot_hrs * ot_rate, 2) if rate > 0 else 0.0
 
         return {
             "regular_earnings": reg_earnings,
             "overtime_rate": ot_rate,
             "overtime_earnings": ot_earnings,
+            "hours_gross": round(reg_earnings + ot_earnings, 2)
+        }
+
+    def calculate_gross(self, regular_hours: float, overtime_hours: float, hourly_rate: float,
+                        base_salary: float = 0.0) -> dict:
+        """Calculates itemized regular earnings, overtime premium, and total gross pay."""
+        hours_part = self.calculate_hours_earnings(
+            regular_hours=regular_hours,
+            overtime_hours=overtime_hours,
+            hourly_rate=hourly_rate,
+            base_salary=base_salary,
+            overtime_multiplier=self.overtime_multiplier
+        )
+        total_gross = round(hours_part["hours_gross"] + self.bonus_rate + self.commission_rate, 2)
+
+        return {
+            "regular_earnings": hours_part["regular_earnings"],
+            "overtime_rate": hours_part["overtime_rate"],
+            "overtime_earnings": hours_part["overtime_earnings"],
             "bonus_amount": self.bonus_rate,
             "commission_amount": self.commission_rate,
             "total_gross": total_gross

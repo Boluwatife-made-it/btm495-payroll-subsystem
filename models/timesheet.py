@@ -15,21 +15,33 @@ class Timesheet:
     # Status constants to minimize convention connascence (Chapter 8, Slide 17)
     STATUS_DRAFT = "Draft"
     STATUS_SUBMITTED = "Submitted"
+    STATUS_CORRECTION = "Correction_Required"
     STATUS_APPROVED = "Approved"
     STATUS_LOCKED = "Locked"
+    STATUS_ARCHIVED = "Archived"
 
-    VALID_STATUSES = {STATUS_DRAFT, STATUS_SUBMITTED, STATUS_APPROVED, STATUS_LOCKED}
+    EDITABLE_STATUSES = {STATUS_DRAFT, STATUS_CORRECTION}
+    VALID_STATUSES = {
+        STATUS_DRAFT,
+        STATUS_SUBMITTED,
+        STATUS_CORRECTION,
+        STATUS_APPROVED,
+        STATUS_LOCKED,
+        STATUS_ARCHIVED
+    }
     VALID_TRANSITIONS = {
         STATUS_DRAFT: {STATUS_SUBMITTED},
-        STATUS_SUBMITTED: {STATUS_APPROVED, STATUS_LOCKED, STATUS_DRAFT},
+        STATUS_SUBMITTED: {STATUS_APPROVED, STATUS_CORRECTION, STATUS_LOCKED},
+        STATUS_CORRECTION: {STATUS_SUBMITTED},
         STATUS_APPROVED: {STATUS_LOCKED},
-        STATUS_LOCKED: set()
+        STATUS_LOCKED: {STATUS_ARCHIVED},
+        STATUS_ARCHIVED: set()
     }
 
     def __init__(self, timesheet_id: int, employee_id: int, period_start: str,
                  period_end: str, regular_hours: float = 0.0, overtime_hours: float = 0.0,
                  vacation_days: int = 0, sick_days: int = 0, status: str = "Draft",
-                 attendance_records: list = None):
+                 attendance_records: list = None, correction_reason: str = None):
         """
         Class Invariants (Chapter 8, Part F):
         - regular_hours >= 0.0
@@ -47,6 +59,7 @@ class Timesheet:
         self.vacation_days = int(vacation_days)
         self.sick_days = int(sick_days)
         self.attendance_records = list(attendance_records or [])
+        self.correction_reason = correction_reason
 
         if self.regular_hours < 0.0 or self.overtime_hours < 0.0:
             raise ValueError(f"Class invariant violation: Hours cannot be negative (regular={self.regular_hours}, overtime={self.overtime_hours}).")
@@ -69,7 +82,8 @@ class Timesheet:
             overtime_hours=float(row.get("overtime_hours", 0.0) or 0.0),
             vacation_days=int(row.get("vacation_days", 0) or 0),
             sick_days=int(row.get("sick_days", 0) or 0),
-            status=row.get("status", "Draft")
+            status=row.get("status", "Draft"),
+            correction_reason=row.get("correction_reason")
         )
 
     def calculate_total_hours(self) -> float:
@@ -122,6 +136,56 @@ class Timesheet:
         self.status = self.STATUS_APPROVED
         return True
 
+    def _require_editable(self, locked_msg: str, target_desc: str = "hours") -> None:
+        """
+        Shared guard enforcing Timesheet mutability rules across all write operations.
+        Fixes inconsistent guard bug where add_attendance_record bypassed Editable checks.
+        """
+        if self.status == self.STATUS_LOCKED:
+            raise PermissionError(locked_msg)
+        if self.status == self.STATUS_ARCHIVED:
+            raise PermissionError(f"Tampering prevented: Cannot modify {target_desc} on an archived timesheet.")
+        if self.status not in self.EDITABLE_STATUSES:
+            raise ValueError(
+                f"Invalid state: Cannot modify {target_desc} when timesheet is in '{self.status}' status. "
+                f"Only 'Draft' timesheets can be edited directly (return to 'Correction_Required' first)."
+            )
+
+    def return_for_correction(self, reason: str) -> bool:
+        """
+        Contract Specification (M4 State Machine Remediation - Explicit Correction Path):
+        - Preconditions:
+            1. self.status == "Submitted"
+            2. reason is a non-empty string
+        - Postconditions:
+            1. self.status == "Correction_Required"
+            2. self.correction_reason == str(reason).strip()
+            3. Returns True
+        """
+        if self.STATUS_CORRECTION not in self.VALID_TRANSITIONS.get(self.status, set()):
+            raise ValueError(f"Invalid transition: Cannot return timesheet in '{self.status}' status for correction. Must be 'Submitted'.")
+        if not reason or not str(reason).strip():
+            raise ValueError("A clear correction reason must be provided when returning a timesheet.")
+        self.status = self.STATUS_CORRECTION
+        self.correction_reason = str(reason).strip()
+        return True
+
+    def revalidate(self) -> bool:
+        """
+        Contract Specification (M4 State Machine Remediation - Explicit Revalidation Path):
+        - Preconditions:
+            1. self.status == "Correction_Required"
+        - Postconditions:
+            1. self.status == "Submitted"
+            2. self.correction_reason is None
+            3. Returns True
+        """
+        if self.status != self.STATUS_CORRECTION:
+            raise ValueError(f"Invalid transition: Cannot revalidate timesheet in '{self.status}' status. Must be 'Correction_Required'.")
+        self.status = self.STATUS_SUBMITTED
+        self.correction_reason = None
+        return True
+
     def lock(self) -> bool:
         """
         Contract Specification (Chapter 8, Slide 25-26):
@@ -140,6 +204,23 @@ class Timesheet:
         self.status = self.STATUS_LOCKED
         return True
 
+    def archive(self, tax_year_finalized: bool = True) -> bool:
+        """
+        Contract Specification (M4 State Machine Remediation - Clarified Post-Lock Terminal State):
+        - Preconditions:
+            1. self.status == "Locked"
+            2. tax_year_finalized is True (payroll run & year-end tax archival finalized)
+        - Postconditions:
+            1. self.status == "Archived"
+            2. Returns True
+        """
+        if self.STATUS_ARCHIVED not in self.VALID_TRANSITIONS.get(self.status, set()):
+            raise ValueError(f"Invalid transition: Cannot archive timesheet in '{self.status}' status. Only 'Locked' timesheets can be archived.")
+        if not tax_year_finalized:
+            raise ValueError("Cannot archive timesheet before year-end payroll and tax slip finalization.")
+        self.status = self.STATUS_ARCHIVED
+        return True
+
     def update_hours(self, regular_hours: float, overtime_hours: float) -> bool:
         """
         Contract Specification (Chapter 8, Slide 25-26):
@@ -148,17 +229,14 @@ class Timesheet:
         - Clients: TimesheetService (UC2)
         - Associated Use Case: UC2 (Track Time & Attendance)
         - Preconditions:
-            1. self.status == "Draft" (raises PermissionError if Locked, ValueError if Submitted/Approved)
+            1. self.status in {"Draft", "Correction_Required"} (raises PermissionError if Locked/Archived, ValueError otherwise)
             2. regular_hours >= 0.0 and overtime_hours >= 0.0
         - Postconditions:
             1. self.regular_hours == round(float(regular_hours), 2)
             2. self.overtime_hours == round(float(overtime_hours), 2)
             3. Returns True
         """
-        if self.status == self.STATUS_LOCKED:
-            raise PermissionError("Tampering prevented: Cannot modify hours on a locked timesheet.")
-        if self.status != self.STATUS_DRAFT:
-            raise ValueError(f"Invalid state: Cannot modify hours when timesheet is in '{self.status}' status. Only 'Draft' timesheets can be edited.")
+        self._require_editable("Tampering prevented: Cannot modify hours on a locked timesheet.", target_desc="hours")
         
         reg = float(regular_hours)
         ot = float(overtime_hours)
@@ -175,14 +253,15 @@ class Timesheet:
         - Timesheet is the composite Whole; AttendanceRecord is the component Part.
         - Part cannot exist without its owning Whole (assigns record.timesheet_id = self.timesheet_id).
         - Preconditions:
-            1. self.status != 'Locked' (prevents tampering on locked timesheet).
+            1. self.status in {"Draft", "Correction_Required"} (uniform editability guard).
             2. record must be an AttendanceRecord instance.
         - Postconditions:
             1. record added to self.attendance_records.
             2. self.regular_hours and self.overtime_hours incremented by record values (derived caching).
         """
-        if self.status == self.STATUS_LOCKED:
-            raise PermissionError("Tampering prevented: Cannot add attendance records to a locked timesheet.")
+        self._require_editable("Tampering prevented: Cannot add attendance records to a locked timesheet.", target_desc="attendance records")
+        if not isinstance(record, AttendanceRecord):
+            raise TypeError("record must be an AttendanceRecord instance.")
         
         record.timesheet_id = self.timesheet_id
         self.attendance_records.append(record)
@@ -202,7 +281,10 @@ class Timesheet:
             "vacation_days": self.vacation_days,
             "sick_days": self.sick_days,
             "status": self.status,
+            "correction_reason": self.correction_reason,
             "is_locked": self.status == self.STATUS_LOCKED,
+            "is_archived": self.status == self.STATUS_ARCHIVED,
+            "is_editable": self.status in self.EDITABLE_STATUSES,
             "attendance_records": [r.to_dict() for r in self.attendance_records]
         }
 

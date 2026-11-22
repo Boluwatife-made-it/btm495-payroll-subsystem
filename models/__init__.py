@@ -5,7 +5,7 @@ and the 5 approved use cases.
 """
 
 from .client import Client
-from .employee import Employee
+from .employee import Employee, EmployeeProfileUpdate
 from .bank_account import BankAccount
 from .job_information import JobInformation
 from .timesheet import Timesheet
@@ -19,6 +19,7 @@ from .attendance_record import AttendanceRecord
 __all__ = [
     "Client",
     "Employee",
+    "EmployeeProfileUpdate",
     "BankAccount",
     "JobInformation",
     "Timesheet",

@@ -6,14 +6,30 @@ Aligns with Chapter 8: Preconditions, Postconditions, Class Invariants, and Deri
 """
 
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 
 try:
     from .government_agency import GovernmentAgency
+    from .compensation_structure import CompensationStructure
 except ImportError:
     from government_agency import GovernmentAgency
+    from compensation_structure import CompensationStructure
 
 class PayStub:
     """Itemized earnings and deductions slip for an individual employee."""
+    # Named statutory deduction rates to eliminate Convention Connascence (Chapter 8)
+    FED_TAX_RATE = 0.15
+    EI_RATE = 0.0166
+    QC_TAX_RATE = 0.15
+    QPP_RATE = 0.0545
+    QPIP_RATE = 0.0049
+
+    @staticmethod
+    def _round_cad(amount: float, rate: float) -> float:
+        """Exact half-up Canadian dollar cent rounding matching accounting standards."""
+        result = Decimal(str(amount)) * Decimal(str(rate))
+        return float(result.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
     def __init__(self, stub_id: int, run_id: int, employee_id: int,
                  pay_period_start: str, pay_period_end: str, regular_earnings: float,
                  overtime_earnings: float, gross_pay: float, fed_tax_deduction: float,
@@ -41,6 +57,18 @@ class PayStub:
         self.qpip_deduction = round(float(qpip_deduction), 2)
         self.total_deductions = round(float(total_deductions), 2)
         self.net_pay = round(float(net_pay), 2)
+
+        if self.gross_pay < 0.0:
+            raise ValueError(f"Class invariant violation: gross_pay cannot be negative ({self.gross_pay}).")
+        if self.total_deductions < 0.0:
+            raise ValueError(f"Class invariant violation: total_deductions cannot be negative ({self.total_deductions}).")
+        expected_net = round(self.gross_pay - self.total_deductions, 2)
+        if abs(self.net_pay - expected_net) > 0.01:
+            raise ValueError(
+                f"Class invariant violation: net_pay ({self.net_pay}) must equal "
+                f"gross_pay - total_deductions ({expected_net})."
+            )
+
         self.generated_at = generated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     @classmethod
@@ -74,23 +102,26 @@ class PayStub:
             raise ValueError(f"Precondition violation: Hours cannot be negative (reg={reg_hrs}, ot={ot_hrs}).")
         if rate < 0.0 or base_sal < 0.0:
             raise ValueError("Precondition violation: Rate and salary cannot be negative.")
+        if ot_mult < 1.0:
+            raise ValueError(f"Precondition violation: overtime_multiplier must be >= 1.0 (got {ot_mult}).")
 
-        if rate > 0:
-            reg_earn = round(reg_hrs * rate, 2)
-        elif base_sal > 0:
-            reg_earn = round(base_sal / 26.0, 2)
-        else:
-            reg_earn = 0.0
+        earnings = CompensationStructure.calculate_hours_earnings(
+            regular_hours=reg_hrs,
+            overtime_hours=ot_hrs,
+            hourly_rate=rate,
+            base_salary=base_sal,
+            overtime_multiplier=ot_mult
+        )
+        reg_earn = earnings["regular_earnings"]
+        ot_earn = earnings["overtime_earnings"]
+        gross = earnings["hours_gross"]
 
-        ot_earn = round(ot_hrs * rate * ot_mult, 2) if rate > 0 else 0.0
-        gross = round(reg_earn + ot_earn, 2)
-
-        # Standard Canadian & Quebec Statutory Deductions
-        fed_tax = round(gross * 0.15, 2)        # 15% Federal Bracket
-        ei = round(gross * 0.0166, 2)           # 1.66% EI Rate
-        qc_tax = round(gross * 0.15, 2)         # 15% Quebec Provincial Bracket
-        qpp = round(gross * 0.054, 2)           # 5.4% QPP Base Contribution
-        qpip = round(gross * 0.00494, 2)        # 0.494% QPIP Employee Rate
+        # Standard Canadian & Quebec Statutory Deductions using explicit class rate constants
+        fed_tax = cls._round_cad(gross, cls.FED_TAX_RATE)
+        ei = cls._round_cad(gross, cls.EI_RATE)
+        qc_tax = cls._round_cad(gross, cls.QC_TAX_RATE)
+        qpp = cls._round_cad(gross, cls.QPP_RATE)
+        qpip = cls._round_cad(gross, cls.QPIP_RATE)
 
         tot_ded = round(fed_tax + ei + qc_tax + qpp + qpip, 2)
         net = round(gross - tot_ded, 2)
@@ -220,7 +251,7 @@ class TaxSlip:
             "tax_year": self.tax_year,
             "slip_type": self.slip_type,
             "government_agency": self.government_agency,
-            "agency_name": "Canada Revenue Agency" if self.government_agency == "CRA" else "Revenu Quebec",
+            "agency_name": GovernmentAgency.AGENCY_NAMES.get(self.government_agency, self.government_agency),
             "box_employment_income": self.box_employment_income,
             "box_income_tax_deducted": self.box_income_tax_deducted,
             "box_cpp_qpp_contributions": self.box_cpp_qpp_contributions,
@@ -240,14 +271,22 @@ class PayrollRun:
     """
     STATUS_DRAFT = "Draft"
     STATUS_PENDING = "Pending_Approval"
+    STATUS_RECALCULATED = "Recalculated"
     STATUS_APPROVED = "Approved"
     STATUS_REJECTED = "Rejected"
 
-    VALID_STATUSES = {STATUS_DRAFT, STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED}
+    VALID_STATUSES = {
+        STATUS_DRAFT,
+        STATUS_PENDING,
+        STATUS_RECALCULATED,
+        STATUS_APPROVED,
+        STATUS_REJECTED
+    }
     VALID_TRANSITIONS = {
         STATUS_DRAFT: {STATUS_PENDING},
         STATUS_PENDING: {STATUS_APPROVED, STATUS_REJECTED},
-        STATUS_REJECTED: {STATUS_PENDING},
+        STATUS_REJECTED: {STATUS_RECALCULATED},
+        STATUS_RECALCULATED: {STATUS_PENDING},
         STATUS_APPROVED: set()
     }
 
@@ -274,6 +313,8 @@ class PayrollRun:
         self.total_net = round(float(total_net), 2)
         self.pay_stubs = list(pay_stubs or [])
 
+        if self.total_gross < 0.0 or self.total_deductions < 0.0 or self.total_net < 0.0:
+            raise ValueError("Class invariant violation: PayrollRun totals cannot be negative.")
         if approval_status not in self.VALID_STATUSES:
             raise ValueError(f"Class invariant violation: Invalid approval status '{approval_status}'. Must be one of {self.VALID_STATUSES}")
         self.approval_status = approval_status
@@ -325,14 +366,72 @@ class PayrollRun:
         - Clients: PayrollService (UC5)
         - Associated Use Case: UC5 (Approve Payroll)
         - Preconditions:
-            1. self.approval_status in {"Draft", "Rejected"}
+            1. self.approval_status == "Draft" (initial submission only)
         - Postconditions:
             1. self.approval_status == "Pending_Approval"
             2. self.rejection_reason is None
             3. Returns True
         """
-        if self.approval_status not in {self.STATUS_DRAFT, self.STATUS_REJECTED}:
-            raise ValueError(f"Invalid transition: Cannot submit payroll run in '{self.approval_status}' status. Must be 'Draft' or 'Rejected'.")
+        if self.approval_status != self.STATUS_DRAFT:
+            raise ValueError(
+                f"Invalid transition: Cannot submit payroll run in '{self.approval_status}' status. "
+                f"Initial submission requires 'Draft'; rejected runs must be recalculated before resubmission."
+            )
+        self.approval_status = self.STATUS_PENDING
+        self.rejection_reason = None
+        return True
+
+    def recalculate(self, recomputed_stubs: list) -> dict:
+        """
+        Contract Specification (M4 State Machine Remediation - Separate Recalculation Transition):
+        - Preconditions:
+            1. self.approval_status == "Rejected"
+            2. recomputed_stubs is non-empty and all items are PayStub instances
+        - Postconditions:
+            1. Existing stubs cleared; recomputed stubs attached with matching run_id
+            2. Derived totals (total_gross, total_deductions, total_net) recomputed
+            3. self.approval_status == "Recalculated"
+        """
+        if self.STATUS_RECALCULATED not in self.VALID_TRANSITIONS.get(self.approval_status, set()):
+            raise ValueError(
+                f"Invalid transition: Cannot recalculate payroll run in '{self.approval_status}' status. "
+                f"Only 'Rejected' payroll runs can enter 'Recalculated'."
+            )
+        if not recomputed_stubs:
+            raise ValueError("Precondition violation: Recalculation requires at least one recomputed PayStub.")
+        for stub in recomputed_stubs:
+            if not isinstance(stub, PayStub):
+                raise TypeError("recomputed_stubs must contain PayStub instances.")
+
+        self.clear_stubs()
+        for stub in recomputed_stubs:
+            self.add_stub(stub)
+        self.approval_status = self.STATUS_RECALCULATED
+
+        return {
+            "run_id": self.run_id,
+            "approval_status": self.approval_status,
+            "stub_count": len(self.pay_stubs),
+            "total_gross": self.total_gross,
+            "total_deductions": self.total_deductions,
+            "total_net": self.total_net
+        }
+
+    def resubmit_for_approval(self) -> bool:
+        """
+        Contract Specification (M4 State Machine Remediation - Explicit Resubmission Transition):
+        - Preconditions:
+            1. self.approval_status == "Recalculated" (blocks direct Rejected -> Pending_Approval)
+        - Postconditions:
+            1. self.approval_status == "Pending_Approval"
+            2. self.rejection_reason is None
+            3. Returns True
+        """
+        if self.STATUS_PENDING not in self.VALID_TRANSITIONS.get(self.approval_status, set()):
+            raise ValueError(
+                f"Invalid transition: Cannot resubmit payroll run in '{self.approval_status}' status. "
+                f"Rejected payroll runs must be recalculated into 'Recalculated' status first."
+            )
         self.approval_status = self.STATUS_PENDING
         self.rejection_reason = None
         return True
