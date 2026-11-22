@@ -3,18 +3,25 @@ Automated Integration Verification Suite for MNP Payroll Subsystem (BTM 495)
 Verifies all 5 Use Cases, 9 Domain Models, and the 4 Defensive Hedges.
 """
 
+import json
+import re
 import sys
+import threading
+import urllib.request
+from http.server import HTTPServer
 from pathlib import Path
 
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent))
+
+from app import PayrollAPIHandler
 
 from database.db import db
 from models.timesheet import Timesheet
 from models.payroll_run import PayrollRun, PayStub, TaxSlip
 from models.government_agency import GovernmentAgency
 from models.attendance_record import AttendanceRecord
-from models.employee import Employee
+from models.employee import Employee, EmployeeProfileUpdate
 from models.bank_account import BankAccount
 from models.job_information import JobInformation
 from models.compensation_structure import CompensationStructure
@@ -150,10 +157,20 @@ def run_tests():
         assert "Cannot approve" in str(e)
         print(f"  --> PASS: Chapter 6 Transition Guard blocked direct approval from 'Rejected': '{e}'")
 
-    # Technician addresses discrepancy and resubmits (Rejected -> Pending_Approval)
+    # M4 Transition Guard Check: Direct resubmission from Rejected without recalculation must fail
+    try:
+        PayrollService.resubmit_for_approval(run_id=1)
+        assert False, "M4 State machine violation: Allowed resubmission directly from Rejected without recalculation!"
+    except ValueError as e:
+        assert "recalculated" in str(e).lower()
+        print(f"  --> PASS: M4 Transition Guard blocked direct Rejected -> Pending_Approval: '{e}'")
+
+    # Technician recalculates rejected run (Rejected -> Recalculated), then explicitly resubmits (Recalculated -> Pending_Approval)
+    recalc_res = PayrollService.recalculate_rejected_run(run_id=1)
+    assert recalc_res["status"] == "Recalculated"
     resubmit_res = PayrollService.resubmit_for_approval(run_id=1)
     assert resubmit_res["status"] == "Pending_Approval"
-    print("  --> PASS: Payroll Run #1 resubmitted: status transitioned to 'Pending_Approval'.")
+    print("  --> PASS: Payroll Run #1 recalculated then resubmitted: Rejected -> Recalculated -> Pending_Approval.")
 
     # Test Manager Approval (Pending_Approval -> Approved)
     approve_res = PayrollService.process_approval(run_id=1, approve=True)
@@ -471,7 +488,8 @@ def run_tests():
     assert "Audit check on hours" in direct_reject["alert"]["reason"]
     print(f"  --> PASS: Functional Method Cohesion verified: reject_run invoked without control flags.")
 
-    # Resubmit and directly invoke approve_run
+    # Recalculate then resubmit and directly invoke approve_run
+    PayrollService.recalculate_rejected_run(run_id=1)
     PayrollService.resubmit_for_approval(run_id=1)
     direct_approve = PayrollService.approve_run(run_id=1)
     assert direct_approve["status"] == "Approved"
@@ -630,9 +648,217 @@ def run_tests():
         assert "Alt Flow 6a" in str(e)
         print(f"  --> PASS: UC1 Alt Flow 6a Guard Verified: Invalid bank routing rejected: '{e}'")
 
+    # ------------------------------------------------------------------
+    # TEST 12: Milestone 4 State Machines & Chapter 7/8/9 Audit Remediations
+    # ------------------------------------------------------------------
+    print("\n[TEST 12] Verifying M4 State Machines & Chapter 7/8/9 Audit Remediations...")
+
+    # 1. Seeded Timesheet #3 AttendanceRecord Whole-Part Consistency (Ch. 9)
+    seed_recs = TimesheetService.get_attendance_records(timesheet_id=3)
+    assert len(seed_recs) == 5, f"Expected 5 daily attendance records for Timesheet #3, got {len(seed_recs)}"
+    assert round(sum(r["regular_hours"] for r in seed_recs), 2) == 40.00
+    assert round(sum(r["overtime_hours"] for r in seed_recs), 2) == 2.00
+    print("  --> PASS: Ch. 9 Seed Consistency: Timesheet #3 AttendanceRecords sum cleanly to 40.00h reg / 2.00h ot.")
+
+    # 2. Timesheet Correction, Revalidation, Uniform Edit Guard & Archival Lifecycle (M4 + Ch. 8)
+    ts_m4_id = db.execute(
+        """INSERT INTO timesheets (employee_id, period_start, period_end, regular_hours, overtime_hours, status)
+           VALUES (1, '2026-12-01', '2026-12-15', 32.00, 0.00, 'Draft')"""
+    )
+    TimesheetService.submit_timesheet(ts_m4_id)
+
+    # Guard: add_attendance_record must be blocked while Submitted (Ch. 8 Uniform Guard fix)
+    try:
+        TimesheetService.add_attendance_record(ts_m4_id, "2026-12-05", 8.0, 0.0, "Unauthorized shift")
+        assert False, "Ch. 8 Guard regression: add_attendance_record succeeded in Submitted status!"
+    except ValueError as e:
+        assert "Only 'Draft' timesheets can be edited" in str(e)
+        print("  --> PASS: Ch. 8 Uniform Guard Verified: add_attendance_record blocked on 'Submitted' timesheet.")
+
+    # Return for correction (Submitted -> Correction_Required)
+    corr_res = TimesheetService.return_for_correction(ts_m4_id, reason="Missing Friday shift hours")
+    assert corr_res["status"] == "Correction_Required"
+
+    # Editable in Correction_Required + persisted AttendanceRecord in SQLite
+    att_res = TimesheetService.add_attendance_record(ts_m4_id, "2026-12-05", 8.0, 1.5, "Friday dock shift")
+    assert att_res["regular_hours"] == 40.00
+    assert att_res["overtime_hours"] == 1.50
+    persisted_att = TimesheetService.get_attendance_records(ts_m4_id)
+    assert len(persisted_att) == 1
+
+    # Revalidate (Correction_Required -> Submitted) clears correction_reason
+    reval_res = TimesheetService.revalidate_timesheet(ts_m4_id)
+    assert reval_res["status"] == "Submitted"
+    reval_row = TimesheetRepository.get_by_id(ts_m4_id)
+    assert reval_row["correction_reason"] is None
+
+    # Lock -> Archived requires year-end tax finalization
+    ts_m4 = Timesheet.from_row(reval_row)
+    ts_m4.lock()
+    TimesheetRepository.update_status(ts_m4_id, ts_m4.status)
+    try:
+        TimesheetService.archive_timesheet(ts_m4_id, tax_year_finalized=False)
+        assert False, "M4 Archive Guard failed: Archived timesheet before tax finalization!"
+    except ValueError as e:
+        assert "finalization" in str(e)
+    arch_res = TimesheetService.archive_timesheet(ts_m4_id, tax_year_finalized=True)
+    assert arch_res["status"] == "Archived"
+    print("  --> PASS: M4 Timesheet Lifecycle Verified: Submitted -> Correction_Required -> Revalidated -> Locked -> Archived.")
+
+    # 3. EmployeeProfileUpdate Parameter Object & 0..1 Bank Onboarding Fix (Ch. 7 & Ch. 8)
+    bankless_emp = EmployeeService.create_employee(
+        client_id=101,
+        first_name="Chantal",
+        last_name="Gagnon",
+        email="c.gagnon@apexlogistics.ca",
+        include_bank=False,
+        job_title="Dispatch Clerk",
+        hourly_rate=26.00
+    )
+    cg_id = bankless_emp["employee_id"]
+    assert EmployeeRepository.get_employee_profile(cg_id)["has_direct_deposit"] is False
+
+    profile_update = EmployeeProfileUpdate(
+        employee_id=cg_id,
+        first_name="Chantal",
+        last_name="Gagnon-Roy",
+        email="c.gagnon@apexlogistics.ca",
+        phone="514-555-3333",
+        status="Active",
+        job_title="Senior Dispatch Clerk",
+        department="Dispatch",
+        employment_type="Full-Time",
+        institution_number="006",
+        transit_number="40123",
+        account_number="7659999",
+        account_type="Checking"
+    )
+    EmployeeService.update_employee(profile_update)
+    cg_profile = EmployeeRepository.get_employee_profile(cg_id)
+    assert cg_profile["has_direct_deposit"] is True
+    assert cg_profile["bank"]["masked_account"] == "****9999"
+    assert cg_profile["full_name"] == "Chantal Gagnon-Roy"
+    print("  --> PASS: Ch. 7 Parameter Object & 0..1 Bank Insert Fix Verified for bankless onboarding.")
+
+    # 4. M4 Separated PayrollRun Recalculation & Unapproved YTD Filter (M4 + Ch. 9)
+    # Run #2 for Client 102 ('2026-10-16' to '2026-10-31', sal_run) was Rejected in TEST 11
+    # Verify recalculate updates stubs + unacknowledged remittance and blocks direct resubmission
+    recalc_sal = PayrollService.recalculate_rejected_run(sal_run["run_id"])
+    assert recalc_sal["status"] == "Recalculated"
+    resub_sal = PayrollService.resubmit_for_approval(sal_run["run_id"])
+    assert resub_sal["status"] == "Pending_Approval"
+    ytd_approved = PayrollRepository.get_ytd_stub_totals_for_year(102, 2026)
+    ytd_emp_ids = [row["employee_id"] for row in ytd_approved]
+    assert sal_emp_id not in ytd_emp_ids, "Ch. 9 Filter bug: Unapproved run included in Approved YTD totals!"
+    print("  --> PASS: M4 Separated Recalculation -> Resubmission & Ch. 9 Approved-only YTD Filter Verified.")
+
+    # 5. Domain Invariants, Shared Earnings Helper & Naming Constants (Ch. 8)
+    for bad_fn in (
+        lambda: Employee(1, 101, "", "Doe", "bad_email", "514", "2026-01-01"),
+        lambda: PayStub(1, 1, 1, "2026-10-01", "2026-10-15", 100, 0, 100, 10, 1, 1, 1, 1, 14, 999.0),
+        lambda: CompensationStructure(1, 1, overtime_multiplier=0.5),
+    ):
+        try:
+            bad_fn()
+            assert False, "Ch. 8 Invariant regression: Invalid domain object construction succeeded!"
+        except ValueError:
+            pass
+    shared_earnings = CompensationStructure.calculate_hours_earnings(80, 5, 42.0, overtime_multiplier=1.5)
+    assert shared_earnings["hours_gross"] == 3675.00
+    print("  --> PASS: Ch. 8 Constructor Invariants & Shared Earnings Single Source of Truth Verified.")
+
+    # 6. Database Transaction Atomicity, 3NF Foreign Key & Indexes (Ch. 9)
+    try:
+        with db.transaction():
+            db.execute(
+                """INSERT INTO pay_change_history (employee_id, previous_rate, new_rate, change_reason, authorized_by)
+                   VALUES (1, 42.00, 45.00, 'Rollback Atomicity Test', 'Tester')"""
+            )
+            raise RuntimeError("Simulated mid-transaction crash")
+    except RuntimeError:
+        pass
+    rolled_back = db.query_one("SELECT * FROM pay_change_history WHERE change_reason = 'Rollback Atomicity Test'")
+    assert rolled_back is None, "Ch. 9 Transaction Failure: Partial write persisted after rollback!"
+
+    try:
+        db.execute(
+            """INSERT INTO tax_slips (employee_id, tax_year, slip_type, government_agency, box_employment_income)
+               VALUES (1, 2026, 'T4', 'INVALID_AGENCY', 1000.00)"""
+        )
+        assert False, "Ch. 9 FK failure: Invalid government_agency accepted in tax_slips!"
+    except Exception:
+        pass
+
+    idx_rows = db.query_all("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'")
+    idx_names = {r["name"] for r in idx_rows}
+    for expected_idx in (
+        "idx_pay_stubs_employee_id",
+        "idx_tax_slips_employee_year",
+        "idx_attendance_timesheet_id",
+        "idx_timesheets_emp_period",
+        "idx_payroll_runs_client_period",
+    ):
+        assert expected_idx in idx_names, f"Missing Ch. 9 index: {expected_idx}"
+    print(f"  --> PASS: Ch. 9 Transaction Rollback, 3NF government_agencies FK & {len(idx_names)} Performance Indexes Verified.")
+
+    # ------------------------------------------------------------------
+    # TEST 13: Gap Closure - Seed Bonus Alignment & Live HTTP/Frontend API Wiring
+    # ------------------------------------------------------------------
+    print("\n[TEST 13] Verifying Seed Discrepancy Resolution & Live REST API / Frontend Wiring...")
+
+    # 1. Marc Tremblay seeded compensation matches PayStub #1 (3675.00 CAD, 0.00 bonus_rate)
+    comp_marc = CompensationStructure.from_row(db.query_one("SELECT * FROM compensation_structures WHERE employee_id = 1"))
+    assert comp_marc.bonus_rate == 0.00, f"Expected Marc bonus_rate == 0.00, got {comp_marc.bonus_rate}"
+    marc_calc = comp_marc.calculate_gross(regular_hours=80.0, overtime_hours=5.0, hourly_rate=42.0)
+    assert marc_calc["total_gross"] == 3675.00, f"Expected 3675.00 CAD alignment, got {marc_calc['total_gross']}"
+
+    # 2. Ephemeral HTTP server smoke verification for enriched /api/* routes & packed frontend
+    srv = HTTPServer(("127.0.0.1", 0), PayrollAPIHandler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        def _get_json(path_str):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path_str}", timeout=5) as resp:
+                assert resp.status == 200
+                return json.loads(resp.read().decode("utf-8"))
+
+        clients_payload = _get_json("/api/clients")
+        assert len(clients_payload["clients"]) >= 2
+
+        emps_101 = _get_json("/api/employees?client_id=101")["employees"]
+        marc_api = [e for e in emps_101 if e["employee_id"] == 1][0]
+        assert marc_api["compensation"]["bonus_rate"] == 0.00
+        assert "account_number" not in (marc_api["bank"] or {})
+
+        # Tenant-scoped remittance check (Client 101 has remittance; Client 102 may have none on sal_run without approve)
+        rem_101 = _get_json("/api/remittances?client_id=101")["remittance"]
+        assert rem_101 is not None and rem_101["run_id"] >= 1
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as html_resp:
+            assert html_resp.status == 200
+            raw_html = html_resp.read().decode("utf-8")
+        tpl_m = re.search(r'<script type="__bundler/template">\s*(.*?)\s*</script>', raw_html, re.S)
+        assert tpl_m is not None, "Packed bundler template missing from index.html"
+        decoded_ui = json.loads(tpl_m.group(1))
+        for expected_ep in (
+            "/api/employees",
+            "/api/timesheets/return-for-correction",
+            "/api/payroll/recalculate",
+            "/api/remittances/transmit",
+            "/api/payroll/tax-slips/generate",
+        ):
+            assert expected_ep in decoded_ui, f"Missing live API endpoint in frontend: {expected_ep}"
+        assert "const CLIENTS = [" not in decoded_ui, "Hardcoded mock CLIENTS array still present in frontend!"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    print("  --> PASS: Gap 1 & Gap 2 Closed (Seed bonus_rate=0.00, /api/* live JSON, decoded UI wired).")
+
     print("\n==================================================================")
     print(" ALL INTEGRATION TESTS PASSED: 100% SUCCESS")
-    print(" ALL 5 USE CASES, DOMAIN REFACTORS, CH 8 CONTRACTS & M3 FIXES VERIFIED")
+    print(" ALL 5 USE CASES, CH 7/8/9 AUDIT FIXES & M3/M4 REMEDIATIONS VERIFIED")
     print("==================================================================")
 
 if __name__ == "__main__":
