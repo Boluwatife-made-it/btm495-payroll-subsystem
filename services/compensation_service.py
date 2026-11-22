@@ -4,6 +4,7 @@ Handles hourly wage modifications and maintains the SOX-compliant audit log.
 Coordinates with CompensationRepository for Data Access Management (Chapter 7 C.5).
 """
 
+from database.db import db
 from models.job_information import JobInformation
 from models.pay_change_history import PayChangeHistory
 from models.employee import Employee
@@ -22,11 +23,10 @@ class CompensationService:
         # Domain model updates rate and produces audit entry
         audit_entry = job.update_hourly_rate(new_rate=new_rate, reason=reason, authorized_by=authorized_by)
 
-        # 1. Update database job_information via repository
-        CompensationRepository.update_job_rate(employee_id, job.hourly_rate, job.base_salary)
-
-        # 2. Insert into pay_change_history via repository
-        history_id = CompensationRepository.save_audit_entry(audit_entry)
+        # Persist wage update and SOX audit log atomically (Chapter 9 Transaction Atomicity)
+        with db.transaction():
+            CompensationRepository.update_job_rate(employee_id, job.hourly_rate, job.base_salary)
+            history_id = CompensationRepository.save_audit_entry(audit_entry)
 
         return {
             "history_id": history_id,

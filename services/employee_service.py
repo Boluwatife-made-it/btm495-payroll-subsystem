@@ -4,7 +4,7 @@ Handles client employee onboarding, profile retrieval, and tenant-scoped lookups
 Coordinates with EmployeeRepository for Data Access Management (Chapter 7 C.5).
 """
 
-from models.employee import Employee
+from models.employee import Employee, EmployeeProfileUpdate
 from models.bank_account import BankAccount
 from models.job_information import JobInformation
 from models.compensation_structure import CompensationStructure
@@ -20,22 +20,17 @@ class EmployeeService:
         rows = EmployeeRepository.get_employees_by_client(client_id)
         results = []
         for r in rows:
-            # Evaluate 0..1 optional bank account
+            emp = Employee.from_row(r)
             has_bank = bool(r.get("institution_number") and r.get("transit_number"))
             bank = BankAccount.from_row(r) if has_bank else None
+            if bank:
+                emp.assign_bank_account(bank)
             job = JobInformation.from_row(r)
-            item = {
-                "employee_id": r["employee_id"],
-                "client_id": r["client_id"],
-                "full_name": Employee.format_full_name(r["first_name"], r["last_name"]),
-                "email": r["email"],
-                "phone": r["phone"],
-                "hire_date": r["hire_date"],
-                "status": r["status"],
-                "job": job.to_dict(),
-                "bank": bank.to_dict() if bank else None,
-                "has_direct_deposit": bank is not None
-            }
+            comp = CompensationStructure.from_row(r)
+            item = emp.to_dict()
+            item["job"] = job.to_dict()
+            item["bank"] = bank.to_dict() if bank else None
+            item["compensation"] = comp.to_dict()
             results.append(item)
         return results
 
@@ -103,54 +98,95 @@ class EmployeeService:
         return {"employee_id": emp_id, "message": f"Employee {full_name} successfully created."}
 
     @staticmethod
-    def update_employee(employee_id: int, first_name: str = None, last_name: str = None,
-                        email: str = None, phone: str = None, status: str = None,
-                        institution_number: str = None, transit_number: str = None,
-                        account_number: str = None, account_type: str = None,
-                        job_title: str = None, department: str = None,
-                        employment_type: str = None):
+    def update_employee(profile_update: EmployeeProfileUpdate = None, **kwargs):
         """
         Updates an existing employee record, bank coordinates, and job placement.
-        Directly implements Use Case 1 SubFlow 3S.2 (Edit Employee Record).
+        Accepts an EmployeeProfileUpdate parameter object (or compatible kwargs adapter)
+        and passes the parameter object directly to EmployeeRepository (Chapter 7 & 8).
         """
-        emp = EmployeeRepository.get_by_id(employee_id)
+        if profile_update is None:
+            emp_id_raw = kwargs.pop("employee_id", None)
+            if emp_id_raw is None:
+                raise ValueError("employee_id is required when updating an employee.")
+            profile_update = EmployeeProfileUpdate.from_dict(int(emp_id_raw), kwargs)
+
+        emp_id = profile_update.employee_id
+        emp = EmployeeRepository.get_by_id(emp_id)
         if not emp:
-            raise ValueError(f"Employee #{employee_id} not found.")
+            raise ValueError(f"Employee #{emp_id} not found.")
 
-        fn = first_name if first_name is not None else emp["first_name"]
-        ln = last_name if last_name is not None else emp["last_name"]
-        em = email if email is not None else emp["email"]
-        ph = phone if phone is not None else emp["phone"]
-        st = status if status is not None else emp["status"]
+        fn = profile_update.first_name if profile_update.first_name is not None else emp["first_name"]
+        ln = profile_update.last_name if profile_update.last_name is not None else emp["last_name"]
+        em = profile_update.email if profile_update.email is not None else emp["email"]
+        ph = profile_update.phone if profile_update.phone is not None else emp["phone"]
+        st = profile_update.status if profile_update.status is not None else emp["status"]
 
-        # Enforce UC1 Alt Flow 6a bank detail validation via BankAccount domain invariants before persistence
-        if any(v is not None for v in [institution_number, transit_number, account_number, account_type]):
-            profile = EmployeeRepository.get_employee_profile(employee_id)
-            existing_bank = (profile or {}).get("bank") or {}
-            validated_bank = BankAccount(
-                account_id=existing_bank.get("account_id", 0),
-                employee_id=employee_id,
-                institution_number=institution_number if institution_number is not None else existing_bank.get("institution_number", "001"),
-                transit_number=transit_number if transit_number is not None else existing_bank.get("transit_number", "10234"),
-                account_number=account_number if account_number is not None else "1234567",
-                account_type=account_type if account_type is not None else existing_bank.get("account_type", "Checking")
-            )
-            institution_number = validated_bank.institution_number if institution_number is not None else None
-            transit_number = validated_bank.transit_number if transit_number is not None else None
-            account_number = validated_bank.account_number if account_number is not None else None
-            account_type = validated_bank.account_type if account_type is not None else None
-
-        EmployeeRepository.update_employee_profile(
-            employee_id=employee_id, first_name=fn, last_name=ln, email=em, phone=ph, status=st,
-            institution_number=institution_number, transit_number=transit_number,
-            account_number=account_number, account_type=account_type,
-            job_title=job_title, department=department, employment_type=employment_type
+        # Validate Employee domain invariants (non-empty names, valid email, valid status)
+        validated_emp = Employee(
+            employee_id=emp_id,
+            client_id=emp["client_id"],
+            first_name=fn,
+            last_name=ln,
+            email=em,
+            phone=ph,
+            hire_date=emp["hire_date"],
+            status=st
         )
+        profile_update.first_name = validated_emp.first_name
+        profile_update.last_name = validated_emp.last_name
+        profile_update.email = validated_emp.email
+        profile_update.phone = validated_emp.phone
+        profile_update.status = validated_emp.status
 
-        full_name = Employee.format_full_name(fn, ln)
+        # Enforce UC1 Alt Flow 6a bank detail validation via BankAccount domain invariants
+        if profile_update.has_bank_fields():
+            profile = EmployeeRepository.get_employee_profile(emp_id)
+            existing_bank = (profile or {}).get("bank")
+            if existing_bank:
+                validated_bank = BankAccount(
+                    account_id=existing_bank.get("account_id", 0),
+                    employee_id=emp_id,
+                    institution_number=profile_update.institution_number if profile_update.institution_number is not None else existing_bank.get("institution_number", ""),
+                    transit_number=profile_update.transit_number if profile_update.transit_number is not None else existing_bank.get("transit_number", ""),
+                    account_number=profile_update.account_number if profile_update.account_number is not None else "1234567",
+                    account_type=profile_update.account_type if profile_update.account_type is not None else existing_bank.get("account_type", "Checking")
+                )
+            else:
+                validated_bank = BankAccount(
+                    account_id=0,
+                    employee_id=emp_id,
+                    institution_number=profile_update.institution_number or "",
+                    transit_number=profile_update.transit_number or "",
+                    account_number=profile_update.account_number or "",
+                    account_type=profile_update.account_type or "Checking"
+                )
+                profile_update.account_type = validated_bank.account_type
+
+            profile_update.institution_number = validated_bank.institution_number if profile_update.institution_number is not None else None
+            profile_update.transit_number = validated_bank.transit_number if profile_update.transit_number is not None else None
+            profile_update.account_number = validated_bank.account_number if profile_update.account_number is not None else None
+            if existing_bank and profile_update.account_type is not None:
+                profile_update.account_type = validated_bank.account_type
+
+        if profile_update.has_job_fields():
+            profile = EmployeeRepository.get_employee_profile(emp_id)
+            existing_job = (profile or {}).get("job") or {}
+            JobInformation(
+                job_id=existing_job.get("job_id", 0),
+                employee_id=emp_id,
+                job_title=profile_update.job_title or existing_job.get("job_title", "Staff Associate"),
+                department=profile_update.department or existing_job.get("department", "Operations"),
+                employment_type=profile_update.employment_type or existing_job.get("employment_type", "Full-Time"),
+                base_salary=existing_job.get("base_salary", 0.0),
+                hourly_rate=existing_job.get("hourly_rate", 0.0)
+            )
+
+        EmployeeRepository.update_employee_profile(profile_update)
+
+        full_name = validated_emp.get_full_name()
         return {
-            "employee_id": employee_id,
+            "employee_id": emp_id,
             "full_name": full_name,
-            "status": st,
-            "message": f"Employee #{employee_id} ({full_name}) successfully updated."
+            "status": validated_emp.status,
+            "message": f"Employee #{emp_id} ({full_name}) successfully updated."
         }

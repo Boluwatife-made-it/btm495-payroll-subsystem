@@ -20,6 +20,15 @@ class RemittanceService:
         return remittance.to_dict()
 
     @staticmethod
+    def get_remittance_by_client(client_id: int):
+        """Fetches the latest remittance record scoped to a tenant client."""
+        row = RemittanceRepository.get_latest_by_client(client_id)
+        if not row:
+            return None
+        remittance = StatutoryRemittance.from_row(row)
+        return remittance.to_dict()
+
+    @staticmethod
     def transmit_remittance(remittance_id: int, simulate_timeout: bool = False):
         """Transmits dual remittance to CRA and RQ gateways with Alternate Flow 7a handling."""
         row = RemittanceRepository.get_by_id(remittance_id)
