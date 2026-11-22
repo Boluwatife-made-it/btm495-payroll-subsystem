@@ -43,7 +43,7 @@ INSERT INTO job_information (job_id, employee_id, job_title, department, employm
 -- 5. SEED COMPENSATION STRUCTURES (Bi-Weekly Frequency, 1.5x OT)
 -- ------------------------------------------------------------------------------
 INSERT INTO compensation_structures (structure_id, employee_id, pay_frequency, overtime_multiplier, bonus_rate, commission_rate) VALUES
-(1, 1, 'Bi-Weekly', 1.50, 500.00, 0.00),
+(1, 1, 'Bi-Weekly', 1.50, 0.00, 0.00),
 (2, 2, 'Bi-Weekly', 1.50, 0.00, 0.00),
 (3, 3, 'Bi-Weekly', 1.50, 0.00, 0.00),
 (4, 4, 'Bi-Weekly', 1.50, 0.00, 0.00);
@@ -71,7 +71,7 @@ INSERT INTO timesheets (timesheet_id, employee_id, period_start, period_end, reg
 -- 8. SEED COMPLETED PAYROLL RUN #1 (Client 101, Approved & Paid)
 -- ------------------------------------------------------------------------------
 INSERT INTO payroll_runs (run_id, client_id, period_start, period_end, run_date, total_gross, total_deductions, total_net, approval_status, approved_at, rejection_reason) VALUES
-(1, 101, '2026-10-01', '2026-10-15', '2026-10-16 10:00:00', 6275.00, 1819.75, 4455.25, 'Pending_Approval', NULL, NULL);
+(1, 101, '2026-10-01', '2026-10-15', '2026-10-16 10:00:00', 6275.00, 2359.41, 3915.59, 'Pending_Approval', NULL, NULL);
 
 -- ------------------------------------------------------------------------------
 -- 9. SEED STATUTORY REMITTANCES (Quebec Dual Split for Run #1)
@@ -88,6 +88,13 @@ INSERT INTO pay_stubs (stub_id, run_id, employee_id, pay_period_start, pay_perio
 (2, 1, 2, '2026-10-01', '2026-10-15', 2600.00, 0.00, 2600.00, 390.00, 43.16, 390.00, 141.70, 12.74, 977.60, 1622.40);
 
 -- ------------------------------------------------------------------------------
+-- 10b. SEED GOVERNMENT AGENCIES (Normalized 3NF Lookup Table)
+-- ------------------------------------------------------------------------------
+INSERT INTO government_agencies (agency_code, agency_name, jurisdiction) VALUES
+('CRA', 'Canada Revenue Agency', 'Federal'),
+('Revenu_Quebec', 'Revenu Quebec', 'Provincial (QC)');
+
+-- ------------------------------------------------------------------------------
 -- 11. SEED TAX SLIPS (Sample 2025 Prior Year T4 and Releve 1)
 -- Associates each slip explicitly with CRA and Revenu Quebec
 -- ------------------------------------------------------------------------------
@@ -102,4 +109,6 @@ INSERT INTO tax_slips (slip_id, employee_id, tax_year, slip_type, government_age
 INSERT INTO attendance_records (record_id, timesheet_id, work_date, regular_hours, overtime_hours, activity_notes) VALUES
 (1, 3, '2026-10-01', 8.00, 0.00, 'Fleet dispatching and logistics routing'),
 (2, 3, '2026-10-02', 8.00, 2.00, 'Emergency warehouse rerouting shift'),
-(3, 3, '2026-10-03', 8.00, 0.00, 'Standard fleet coordination');
+(3, 3, '2026-10-03', 8.00, 0.00, 'Standard fleet coordination'),
+(4, 3, '2026-10-06', 8.00, 0.00, 'Warehouse inventory cycle count and loading'),
+(5, 3, '2026-10-07', 8.00, 0.00, 'Weekly shipping manifest reconciliation');

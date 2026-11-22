@@ -50,6 +50,23 @@ class PayrollRepository:
         )
 
     @staticmethod
+    def update_run_after_recalculation(run: PayrollRun):
+        """Persists recomputed summary totals and 'Recalculated' status on a payroll run."""
+        db.execute(
+            """UPDATE payroll_runs
+               SET total_gross = ?, total_deductions = ?, total_net = ?,
+                   approval_status = ?, rejection_reason = ?
+               WHERE run_id = ?""",
+            (run.total_gross, run.total_deductions, run.total_net,
+             run.approval_status, run.rejection_reason, run.run_id)
+        )
+
+    @staticmethod
+    def delete_stubs_by_run(run_id: int):
+        """Removes existing pay stubs before persisting recalculated stubs."""
+        db.execute("DELETE FROM pay_stubs WHERE run_id = ?", (run_id,))
+
+    @staticmethod
     def save_pay_stubs(stubs: list):
         """Inserts itemized pay stub records into the pay_stubs table."""
         for s in stubs:
@@ -102,7 +119,8 @@ class PayrollRepository:
             FROM pay_stubs p
             JOIN payroll_runs r ON p.run_id = r.run_id
             JOIN employees e ON p.employee_id = e.employee_id
-            WHERE r.client_id = ? AND (r.period_start LIKE ? OR r.period_end LIKE ?)
+            WHERE r.client_id = ? AND r.approval_status = 'Approved'
+              AND (r.period_start LIKE ? OR r.period_end LIKE ?)
             GROUP BY p.employee_id, e.first_name, e.last_name
         """
         return db.query_all(sql, (client_id, year_prefix, year_prefix))

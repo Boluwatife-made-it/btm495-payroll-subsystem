@@ -14,6 +14,19 @@ class RemittanceRepository:
         return db.query_one(sql, (run_id,))
 
     @staticmethod
+    def get_latest_by_client(client_id: int):
+        """Fetches the most recent statutory remittance scoped to a specific tenant client."""
+        sql = """
+            SELECT s.*
+            FROM statutory_remittances s
+            JOIN payroll_runs r ON s.run_id = r.run_id
+            WHERE r.client_id = ?
+            ORDER BY s.remittance_id DESC
+            LIMIT 1
+        """
+        return db.query_one(sql, (client_id,))
+
+    @staticmethod
     def get_by_id(remittance_id: int):
         """Fetches remittance record by primary key."""
         sql = "SELECT * FROM statutory_remittances WHERE remittance_id = ?"
@@ -32,6 +45,20 @@ class RemittanceRepository:
              remittance.cra_ei_deduction, remittance.cra_total_remitted,
              remittance.rq_provincial_tax, remittance.rq_qpp_deduction,
              remittance.rq_qpip_deduction, remittance.rq_total_remitted)
+        )
+
+    @staticmethod
+    def update_calculated_amounts(remittance: StatutoryRemittance):
+        """Updates recalculated statutory remittance split amounts when a rejected run is recalculated."""
+        db.execute(
+            """UPDATE statutory_remittances
+               SET cra_federal_tax = ?, cra_ei_deduction = ?, cra_total_remitted = ?,
+                   rq_provincial_tax = ?, rq_qpp_deduction = ?, rq_qpip_deduction = ?,
+                   rq_total_remitted = ?, status = ?
+               WHERE remittance_id = ?""",
+            (remittance.cra_federal_tax, remittance.cra_ei_deduction, remittance.cra_total_remitted,
+             remittance.rq_provincial_tax, remittance.rq_qpp_deduction, remittance.rq_qpip_deduction,
+             remittance.rq_total_remitted, remittance.status, remittance.remittance_id)
         )
 
     @staticmethod

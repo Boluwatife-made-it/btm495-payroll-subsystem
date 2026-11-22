@@ -7,6 +7,7 @@
 -- ==============================================================================
 
 -- Drop existing tables in reverse dependency order (clean teardown)
+DROP TABLE IF EXISTS attendance_records;
 DROP TABLE IF EXISTS tax_slips;
 DROP TABLE IF EXISTS pay_stubs;
 DROP TABLE IF EXISTS statutory_remittances;
@@ -18,6 +19,7 @@ DROP TABLE IF EXISTS job_information;
 DROP TABLE IF EXISTS bank_accounts;
 DROP TABLE IF EXISTS employees;
 DROP TABLE IF EXISTS clients;
+DROP TABLE IF EXISTS government_agencies;
 
 -- ------------------------------------------------------------------------------
 -- 1. CLIENTS TABLE (Use Case 1: Manage Employee Info / Multi-Tenant Boundary)
@@ -89,7 +91,8 @@ CREATE TABLE timesheets (
     overtime_hours NUMERIC(6, 2) NOT NULL DEFAULT 0.00,
     vacation_days INTEGER NOT NULL DEFAULT 0,
     sick_days INTEGER NOT NULL DEFAULT 0,
-    status VARCHAR(20) NOT NULL CHECK (status IN ('Draft', 'Submitted', 'Approved', 'Locked')),
+    status VARCHAR(25) NOT NULL CHECK (status IN ('Draft', 'Submitted', 'Correction_Required', 'Approved', 'Locked', 'Archived')),
+    correction_reason TEXT,
     FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE
 );
 
@@ -135,7 +138,7 @@ CREATE TABLE payroll_runs (
     total_gross NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
     total_deductions NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
     total_net NUMERIC(14, 2) NOT NULL DEFAULT 0.00,
-    approval_status VARCHAR(20) NOT NULL CHECK (approval_status IN ('Draft', 'Pending_Approval', 'Approved', 'Rejected')),
+    approval_status VARCHAR(20) NOT NULL CHECK (approval_status IN ('Draft', 'Pending_Approval', 'Recalculated', 'Approved', 'Rejected')),
     approved_at TIMESTAMP,
     rejection_reason TEXT,
     FOREIGN KEY (client_id) REFERENCES clients(client_id) ON DELETE CASCADE
@@ -188,6 +191,16 @@ CREATE TABLE pay_stubs (
 );
 
 -- ------------------------------------------------------------------------------
+-- 10b. GOVERNMENT_AGENCIES LOOKUP TABLE (Chapter 9 3NF Normalization)
+-- Eliminates transitive dependency of agency metadata inside tax_slips.
+-- ------------------------------------------------------------------------------
+CREATE TABLE government_agencies (
+    agency_code VARCHAR(50) PRIMARY KEY,
+    agency_name VARCHAR(150) NOT NULL,
+    jurisdiction VARCHAR(50) NOT NULL
+);
+
+-- ------------------------------------------------------------------------------
 -- 11. TAX_SLIPS TABLE (Use Case 5 Supporting Entity: Year-End T4 & Releve 1)
 -- End-of-year tax slip compilation. Explicitly associates with GovernmentAgency.
 -- ------------------------------------------------------------------------------
@@ -203,7 +216,8 @@ CREATE TABLE tax_slips (
     box_ei_premiums NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     box_qpip_premiums NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     generated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE
+    FOREIGN KEY (employee_id) REFERENCES employees(employee_id) ON DELETE CASCADE,
+    FOREIGN KEY (government_agency) REFERENCES government_agencies(agency_code)
 );
 
 -- ------------------------------------------------------------------------------
@@ -228,3 +242,8 @@ CREATE INDEX idx_timesheets_employee_id ON timesheets(employee_id);
 CREATE INDEX idx_payroll_runs_client_id ON payroll_runs(client_id);
 CREATE INDEX idx_pay_stubs_run_id ON pay_stubs(run_id);
 CREATE INDEX idx_pay_change_employee_id ON pay_change_history(employee_id);
+CREATE INDEX idx_pay_stubs_employee_id ON pay_stubs(employee_id);
+CREATE INDEX idx_tax_slips_employee_year ON tax_slips(employee_id, tax_year);
+CREATE INDEX idx_attendance_timesheet_id ON attendance_records(timesheet_id);
+CREATE INDEX idx_timesheets_emp_period ON timesheets(employee_id, period_start, period_end);
+CREATE INDEX idx_payroll_runs_client_period ON payroll_runs(client_id, period_start, period_end);

@@ -7,6 +7,8 @@ Supports dual-mode execution:
 
 import os
 import sqlite3
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 # Paths to DDL and Seed scripts
@@ -23,6 +25,7 @@ class DatabaseManager:
         self.supabase_url = os.getenv("SUPABASE_URL")
         self.supabase_key = os.getenv("SUPABASE_ANON_KEY")
         self._supabase_client = None
+        self._local = threading.local()
 
         if self.use_supabase and self.supabase_url and self.supabase_key:
             try:
@@ -61,33 +64,81 @@ class DatabaseManager:
         conn.close()
         print(f"[DB Info] Database successfully initialized and seeded at {SQLITE_DB_PATH.name}")
 
+    @contextmanager
+    def transaction(self):
+        """
+        Provides an atomic multi-statement SQLite transaction (Chapter 9 DB Integrity).
+        Supports nested blocks via SQL SAVEPOINTs so multi-table service/DAM bundles
+        commit together or roll back cleanly on any failure.
+        """
+        active_conn = getattr(self._local, "conn", None)
+        if active_conn is not None:
+            depth = getattr(self._local, "tx_depth", 1) + 1
+            self._local.tx_depth = depth
+            savepoint = f"sp_tx_{depth}"
+            active_conn.execute(f"SAVEPOINT {savepoint}")
+            try:
+                yield active_conn
+                active_conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            except Exception:
+                active_conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                raise
+            finally:
+                self._local.tx_depth = depth - 1
+            return
+
+        conn = self.get_connection()
+        self._local.conn = conn
+        self._local.tx_depth = 1
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+            self._local.conn = None
+            self._local.tx_depth = 0
+
     def query_all(self, query, params=()):
         """Executes a SELECT query and returns a list of dictionaries."""
-        conn = self.get_connection()
-        cursor = conn.cursor()
-        cursor.execute(query, params)
-        rows = [dict(row) for row in cursor.fetchall()]
-        conn.close()
-        return rows
+        tx_conn = getattr(self._local, "conn", None)
+        conn = tx_conn or self.get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            return [dict(row) for row in cursor.fetchall()]
+        finally:
+            if tx_conn is None:
+                conn.close()
 
     def query_one(self, query, params=()):
         """Executes a SELECT query and returns a single dictionary or None."""
-        conn = self.get_connection()
-        cursor = conn.cursor()
-        cursor.execute(query, params)
-        row = cursor.fetchone()
-        conn.close()
-        return dict(row) if row else None
+        tx_conn = getattr(self._local, "conn", None)
+        conn = tx_conn or self.get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        finally:
+            if tx_conn is None:
+                conn.close()
 
     def execute(self, query, params=()):
         """Executes an INSERT, UPDATE, or DELETE query and returns the last row ID."""
-        conn = self.get_connection()
-        cursor = conn.cursor()
-        cursor.execute(query, params)
-        conn.commit()
-        last_id = cursor.lastrowid
-        conn.close()
-        return last_id
+        tx_conn = getattr(self._local, "conn", None)
+        conn = tx_conn or self.get_connection()
+        try:
+            cursor = conn.cursor()
+            cursor.execute(query, params)
+            if tx_conn is None:
+                conn.commit()
+            return cursor.lastrowid
+        finally:
+            if tx_conn is None:
+                conn.close()
 
 # Global singleton instance
 db = DatabaseManager()
