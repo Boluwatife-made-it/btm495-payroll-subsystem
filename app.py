@@ -4,12 +4,14 @@ Unified REST API Server with built-in HTTP engine and zero third-party dependenc
 Exposes JSON endpoints for Claude Design frontend and automated testing.
 """
 
+import hashlib
+import hmac
 import json
 import os
 import sys
 import urllib.parse
 import webbrowser
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import HTTPServer, ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from threading import Timer
 
@@ -24,16 +26,103 @@ from services.compensation_service import CompensationService
 from services.remittance_service import RemittanceService
 from services.payroll_service import PayrollService
 
+# Chapter 11 & 12 Environment Separation (Development / Testing / Production) & Security Config
+VALID_ENVIRONMENTS = {"development", "testing", "production"}
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+if APP_ENV not in VALID_ENVIRONMENTS:
+    APP_ENV = "development"
+
+SESSION_SECRET = os.getenv("MNP_SESSION_SECRET", "mnp-payroll-local-dev-secret-2026")
+
+ROLE_PERMISSIONS = {
+    "Senior Accounting Technician": {
+        "/api/employees", "/api/employees/update",
+        "/api/timesheets/submit", "/api/timesheets/return-for-correction",
+        "/api/timesheets/revalidate", "/api/timesheets/archive",
+        "/api/timesheets/update", "/api/timesheets/attendance",
+        "/api/compensation/update", "/api/remittances/transmit",
+        "/api/payroll/calculate", "/api/payroll/recalculate",
+        "/api/payroll/resubmit", "/api/payroll/tax-slips/generate",
+    },
+    "Client Manager": {
+        "/api/employees", "/api/employees/update",
+        "/api/payroll/approve", "/api/payroll/reject",
+        "/api/payroll/tax-slips/generate", "/api/compensation/update",
+    },
+    "Employee": {
+        "/api/timesheets/submit", "/api/timesheets/update", "/api/timesheets/attendance",
+    },
+}
+
+
+def issue_session_token(email: str, role: str) -> str:
+    payload = f"{email.strip().lower()}|{role}"
+    sig = hmac.new(SESSION_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    return f"{payload}|{sig}"
+
+
+def verify_session_token(token: str):
+    parts = str(token or "").split("|")
+    if len(parts) != 3:
+        return None
+    email, role, sig = parts
+    expected = hmac.new(SESSION_SECRET.encode("utf-8"), f"{email}|{role}".encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    if hmac.compare_digest(sig, expected) and role in ROLE_PERMISSIONS:
+        return {"email": email, "role": role}
+    return None
+
+
 class PayrollAPIHandler(BaseHTTPRequestHandler):
-    """Handles HTTP requests with full CORS and JSON support."""
+    """Handles HTTP requests with restricted CORS, RBAC authorization, and JSON support."""
+
+    def _resolve_cors_origin(self) -> str:
+        configured = os.getenv("CORS_ORIGIN", "").strip()
+        if configured:
+            return configured
+        req_origin = self.headers.get("Origin", "").strip()
+        if req_origin.startswith("http://localhost:") or req_origin.startswith("http://127.0.0.1:"):
+            return req_origin
+        return "http://localhost:8000"
 
     def _set_headers(self, status=200, content_type="application/json"):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Origin", self._resolve_cors_origin())
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Role, X-Session-Token")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
+
+    def _authorize_post(self, path: str):
+        """
+        Chapter 11 Security NFR (Authentication & Access Control):
+        Verifies signed session token or explicit X-User-Role header when supplied.
+        """
+        if path == "/api/auth/login":
+            return None
+        token = self.headers.get("X-Session-Token", "").strip()
+        auth_hdr = self.headers.get("Authorization", "").strip()
+        if auth_hdr.startswith("Bearer "):
+            token = auth_hdr[7:].strip()
+        role_hdr = self.headers.get("X-User-Role", "").strip()
+
+        active_role = None
+        if token:
+            verified = verify_session_token(token)
+            if not verified:
+                raise PermissionError("Authentication failed: Invalid or tampered session token.")
+            active_role = verified["role"]
+        elif role_hdr:
+            if role_hdr not in ROLE_PERMISSIONS:
+                raise PermissionError(f"Access control denied: Unknown role '{role_hdr}'.")
+            active_role = role_hdr
+
+        if active_role is not None and path not in ROLE_PERMISSIONS.get(active_role, set()):
+            raise PermissionError(
+                f"Access control denied (Ch. 11 Authorization): Role '{active_role}' is not permitted to execute '{path}'."
+            )
+        return active_role
 
     def do_OPTIONS(self):
         """Pre-flight CORS handler."""
@@ -72,7 +161,12 @@ class PayrollAPIHandler(BaseHTTPRequestHandler):
             # 1. Healthcheck
             if path == "/api/health":
                 self._set_headers(200)
-                self.wfile.write(json.dumps({"status": "healthy", "service": "MNP Payroll Subsystem"}).encode("utf-8"))
+                self.wfile.write(json.dumps({
+                    "status": "healthy",
+                    "service": "MNP Payroll Subsystem",
+                    "environment": APP_ENV,
+                    "concurrency": "ThreadingHTTPServer",
+                }).encode("utf-8"))
 
             # 2. Multi-Tenant Clients
             elif path == "/api/clients":
@@ -156,8 +250,26 @@ class PayrollAPIHandler(BaseHTTPRequestHandler):
         body = self._parse_body()
 
         try:
+            self._authorize_post(path)
+
+            # 0. Ch. 10 #0.0 Sign-In Gate & Ch. 11 Session Authentication
+            if path == "/api/auth/login":
+                email = str(body.get("email") or "bolu.olayinka@mnp.ca").strip()
+                role = str(body.get("role") or "Senior Accounting Technician").strip()
+                if "@" not in email or role not in ROLE_PERMISSIONS:
+                    raise ValueError(f"Invalid credentials or unsupported role '{role}'.")
+                token = issue_session_token(email, role)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "authenticated": True,
+                    "email": email,
+                    "role": role,
+                    "token": token,
+                    "environment": APP_ENV,
+                }).encode("utf-8"))
+
             # 1. UC1: Onboard Employee (Chapter 7 E.1: Pass Object / Cohesive Payload)
-            if path == "/api/employees":
+            elif path == "/api/employees":
                 res = EmployeeService.create_employee(**body)
                 self._set_headers(201)
                 self.wfile.write(json.dumps(res).encode("utf-8"))
@@ -302,16 +414,18 @@ class PayrollAPIHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"error": "Internal Error", "message": str(e)}).encode("utf-8"))
 
 
-def run_server(port=None):
+def run_server(port=None, host=None):
     if port is None:
         port = int(os.getenv("PORT", 8000))
-    server_address = ("", port)
-    httpd = HTTPServer(server_address, PayrollAPIHandler)
+    if host is None:
+        host = os.getenv("HOST", "127.0.0.1")
+    server_address = (host, port)
+    httpd = ThreadingHTTPServer(server_address, PayrollAPIHandler)
     print(f"============================================================")
-    print(f" MNP Payroll Subsystem Prototype REST API Server")
-    print(f" Web Dashboard: http://localhost:{port}")
-    print(f" API Health:    http://localhost:{port}/api/health")
-    print(f" Dual-mode: SQLite (payroll.db) + Supabase Cloud Engine")
+    print(f" MNP Payroll Subsystem Prototype REST API Server [{APP_ENV.upper()}]")
+    print(f" Web Dashboard: http://{host}:{port}")
+    print(f" API Health:    http://{host}:{port}/api/health")
+    print(f" Engine:        ThreadingHTTPServer + SQLite / Supabase Cloud")
     print(f"============================================================")
 
     # Automatically launch web browser on Windows/Mac/Linux

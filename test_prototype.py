@@ -856,9 +856,135 @@ def run_tests():
 
     print("  --> PASS: Gap 1 & Gap 2 Closed (Seed bonus_rate=0.00, /api/* live JSON, decoded UI wired).")
 
+    # ------------------------------------------------------------------
+    # TEST 14: Chapter 10 (HCI) & Chapter 11 (Physical Architecture / RBAC) Verification
+    # ------------------------------------------------------------------
+    print("\n[TEST 14] Verifying Chapter 10 (Check Digit, 5 Message Types, Plain Labels) & Chapter 11 (ThreadingHTTPServer, CORS, RBAC)...")
+
+    # 1. Ch. 10 Check Digit: Canadian SIN Mod-10 (Luhn) validation + Ch. 8 masking
+    assert Employee.is_valid_sin_luhn("046 454 286") is True, "Valid Luhn SIN rejected!"
+    assert Employee.is_valid_sin_luhn("046 454 268") is False, "Transposed invalid Luhn SIN accepted!"
+    emp_with_sin = Employee(99, 101, "Nadia", "Roy", "nadia@apex.ca", "514-555-0199", "2026-10-01", sin="046-454-286")
+    assert emp_with_sin.to_dict()["masked_sin"] == "***-***-286"
+    try:
+        Employee(100, 101, "Bad", "Sin", "bad@apex.ca", "514-555-0100", "2026-10-01", sin="123-456-789")
+        assert False, "Expected ValueError on invalid Mod-10 Luhn SIN!"
+    except ValueError as sin_err:
+        assert "Mod-10 Luhn" in str(sin_err)
+    print("  --> PASS: Ch. 10 SIN Mod-10 (Luhn) Check Digit & Privacy Masking (***-***-286) Verified.")
+
+    # 2. Ch. 10 Frontend HCI Completeness (#5.1b Confirmation, #0.0 Auth Gate, Delay, Help, Plain UI Labels)
+    from http.server import ThreadingHTTPServer
+    from app import APP_ENV, issue_session_token
+    srv14 = ThreadingHTTPServer(("127.0.0.1", 0), PayrollAPIHandler)
+    port14 = srv14.server_address[1]
+    t14 = threading.Thread(target=srv14.serve_forever, daemon=True)
+    t14.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port14}/api/health", timeout=5) as h_resp:
+            assert h_resp.headers.get("Access-Control-Allow-Origin") != "*", "Wildcard CORS still active!"
+            assert h_resp.headers.get("X-Content-Type-Options") == "nosniff"
+            h_json = json.loads(h_resp.read().decode("utf-8"))
+            assert h_json["concurrency"] == "ThreadingHTTPServer"
+            assert h_json["environment"] == APP_ENV
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port14}/", timeout=5) as ui_resp:
+            ui_raw = ui_resp.read().decode("utf-8")
+        ui_decoded = json.loads(re.search(r'<script type="__bundler/template">\s*(.*?)\s*</script>', ui_raw, re.S).group(1))
+        for required_hci_token in (
+            "approveModalOpen", "Confirm &amp; Lock All", "authModalOpen", "/api/auth/login",
+            "helpOpen", "delayVisible", "please wait", "const uiLabel =",
+        ):
+            assert required_hci_token in ui_decoded, f"Missing Ch. 10 HCI feature in frontend: {required_hci_token}"
+        print("  --> PASS: Ch. 10 Frontend Confirmation Modal (#5.1b), Sign-In Gate (#0.0), Delay, Help & Plain Labels Verified.")
+
+        # 3. Ch. 11 Authentication & Role-Based Access Control (RBAC Separation of Duties)
+        login_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/auth/login",
+            data=json.dumps({"email": "tech@mnp.ca", "role": "Senior Accounting Technician"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(login_req, timeout=5) as l_resp:
+            l_data = json.loads(l_resp.read().decode("utf-8"))
+            assert l_data["authenticated"] is True and l_data["token"]
+            tech_token = l_data["token"]
+
+        # Technician token must be blocked (HTTP 403) from Client Manager-only /api/payroll/approve
+        forbid_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/payroll/approve",
+            data=json.dumps({"run_id": 1}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Session-Token": tech_token},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(forbid_req, timeout=5)
+            assert False, "RBAC failure: Senior Accounting Technician was allowed to approve a payroll run!"
+        except urllib.error.HTTPError as http_err:
+            assert http_err.code == 403, f"Expected HTTP 403 Forbidden, got {http_err.code}"
+
+        # Tampered token must be blocked (HTTP 403)
+        bad_tok_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/payroll/calculate",
+            data=json.dumps({"client_id": 101}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Session-Token": tech_token + "tampered"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_tok_req, timeout=5)
+            assert False, "Auth failure: Tampered token accepted!"
+        except urllib.error.HTTPError as http_err2:
+            assert http_err2.code == 403
+        print("  --> PASS: Ch. 11 ThreadingHTTPServer, Non-Wildcard CORS, HMAC Login & RBAC 403 Enforcement Verified.")
+    finally:
+        srv14.shutdown()
+        srv14.server_close()
+
+    # ------------------------------------------------------------------
+    # TEST 15: Chapter 12 Construction - Pure Unit Tests with Stubs & User Documentation
+    # ------------------------------------------------------------------
+    print("\n[TEST 15] Verifying Chapter 12 (Isolated Unit Tests with Stub Gateway & User Documentation)...")
+    from models.statutory_remittance import StatutoryRemittance
+
+    class StubTaxGatewayClient:
+        """Ch. 12 Test Stub simulating external CRA & Revenu Quebec portals without network/DB."""
+        def __init__(self, should_timeout=False):
+            self.should_timeout = should_timeout
+            self.calls = []
+
+        def send_filing(self, agency: str, period: str, amount: float) -> dict:
+            self.calls.append((agency, period, amount))
+            if self.should_timeout:
+                raise TimeoutError("Stubbed gateway timeout")
+            return {"confirmation_number": f"STUB-{agency.upper()}-2026-OK"}
+
+    rem_unit = StatutoryRemittance.from_payroll_run(
+        run_id=500, period_start="2026-11-01",
+        fed_tax=900.0, ei=99.60, qc_tax=840.0, qpp=384.0, qpip=32.40
+    )
+    timeout_stub = StubTaxGatewayClient(should_timeout=True)
+    res_timeout = rem_unit.transmit(gateway_client=timeout_stub)
+    assert res_timeout["success"] is False and rem_unit.status == "Failed_Timeout"
+    assert rem_unit.cra_confirmation_number is None and rem_unit.rq_confirmation_number is None
+
+    ok_stub = StubTaxGatewayClient(should_timeout=False)
+    res_ok = rem_unit.transmit(gateway_client=ok_stub)
+    assert res_ok["success"] is True and rem_unit.status == "Acknowledged"
+    assert rem_unit.cra_confirmation_number == "STUB-CRA-2026-OK"
+    assert rem_unit.rq_confirmation_number == "STUB-REVENU_QUEBEC-2026-OK"
+    assert len(ok_stub.calls) == 2
+    print("  --> PASS: Ch. 12 Isolated Unit Test + StubTaxGatewayClient (Timeout -> Null Tokens -> Retry Ack) Verified.")
+
+    user_guide_path = Path(__file__).parent / "USER_GUIDE.md"
+    assert user_guide_path.exists(), "Ch. 12 User Documentation (USER_GUIDE.md) missing!"
+    ug_text = user_guide_path.read_text(encoding="utf-8")
+    for doc_section in ("Part 1: System Tutorial", "Part 2: Procedure Manual", "Part 3: Command & Function Reference", "User Synonyms Supported"):
+        assert doc_section in ug_text, f"Missing Ch. 12 User Documentation component: {doc_section}"
+    print("  --> PASS: Ch. 12 Three-Grain User Documentation (Tutorial, Procedure Manual, Reference + Synonym Index) Verified.")
+
     print("\n==================================================================")
-    print(" ALL INTEGRATION TESTS PASSED: 100% SUCCESS")
-    print(" ALL 5 USE CASES, CH 7/8/9 AUDIT FIXES & M3/M4 REMEDIATIONS VERIFIED")
+    print(" ALL 15 INTEGRATION & UNIT TEST SUITES PASSED: 100% SUCCESS")
+    print(" ALL 5 USE CASES, CH 7/8/9/10/11/12 AUDITS & M3/M4/M5/M6 ALIGNED")
     print("==================================================================")
 
 if __name__ == "__main__":

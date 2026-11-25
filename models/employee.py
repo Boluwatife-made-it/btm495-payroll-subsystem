@@ -84,7 +84,7 @@ class Employee:
 
     def __init__(self, employee_id: int, client_id: int, first_name: str, 
                  last_name: str, email: str, phone: str, hire_date: str, 
-                 status: str = "Active", bank_account = None):
+                 status: str = "Active", bank_account = None, sin: Optional[str] = None):
         self.employee_id = int(employee_id)
         self.client_id = int(client_id)
         self.first_name = str(first_name).strip()
@@ -99,10 +99,45 @@ class Employee:
         self.phone = str(phone)
         self.hire_date = str(hire_date)
         self.bank_account = bank_account
+
+        if sin is not None and str(sin).strip() != "":
+            digits = "".join(ch for ch in str(sin) if ch.isdigit())
+            if not self.is_valid_sin_luhn(digits):
+                raise ValueError(
+                    f"Check digit validation failed (Ch. 10 SIN Mod-10 Luhn): '{sin}' is not a valid 9-digit Canadian SIN."
+                )
+            self._sin = digits
+        else:
+            self._sin = None
         
         if status not in self.VALID_STATUSES:
             raise ValueError(f"Invalid status '{status}'. Must be one of {self.VALID_STATUSES}")
         self.status = status
+
+    @staticmethod
+    def is_valid_sin_luhn(sin: str) -> bool:
+        """
+        Validates a 9-digit Canadian Social Insurance Number using the Mod-10 (Luhn) check digit algorithm
+        (Chapter 10 Input Validation: Check Digit).
+        """
+        digits = "".join(ch for ch in str(sin or "") if ch.isdigit())
+        if len(digits) != 9 or digits == "000000000":
+            return False
+        total = 0
+        for idx, ch in enumerate(digits):
+            d = int(ch)
+            if idx % 2 == 1:
+                d *= 2
+                if d > 9:
+                    d -= 9
+            total += d
+        return total % 10 == 0
+
+    def get_masked_sin(self) -> Optional[str]:
+        """Returns masked SIN (***-***-NNN) preserving Ch. 8 Information Hiding & Law 25 privacy."""
+        if not self._sin:
+            return None
+        return f"***-***-{self._sin[-3:]}"
 
     @staticmethod
     def format_full_name(first_name: str, last_name: str) -> str:
@@ -153,6 +188,7 @@ class Employee:
             "phone": self.phone,
             "hire_date": self.hire_date,
             "status": self.status,
+            "masked_sin": self.get_masked_sin(),
             "has_direct_deposit": self.has_direct_deposit(),
             "disbursement_method": "Direct_Deposit" if self.has_direct_deposit() else "Cheque"
         }

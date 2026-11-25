@@ -554,3 +554,25 @@ Running `python3 test_prototype.py` exercises **TEST 1** through **TEST 12** (wi
 1. **Gap 1 Closed (Frontend-to-Backend REST Integration):** Replaced the hardcoded `CLIENTS` / `INITIAL_AUDIT` mock state in `frontend/index.html` with live `fetch('/api/...')` calls against `app.py` while preserving the MNP design system and bundled `IBM Plex Sans` / `IBM Plex Mono` offline fonts. Added full interactive controls for all 5 Use Cases and M4 State Machine flows: employee onboarding (`0..1` optional direct deposit) and editing, timesheet correction/revalidation/archival and persisted `AttendanceRecord` shift management, live compensation rate adjustment with SOX audit commit, dual CRA/RQ remittance transmission + timeout retry, and `PayrollRun` calculation, approval, rejection, separated `Recalculate -> Resubmit`, pay-stub inspection, and T4/RL-1 tax-slip generation.
 2. **Gap 2 Closed (Seed Discrepancy Reconciliation):** Updated `database/seed.sql` so Marc Tremblay's seeded `compensation_structures.bonus_rate` (`0.00`) aligns with `PayStub.calculate` / `pay_stubs` #1 (`3675.00 CAD`), synchronized `payroll_runs` #1 deduction/net totals (`2359.41` / `3915.59`) with `pay_stubs` #1-#2 and `statutory_remittances` #1, and exposed `compensation` details (`pay_frequency`, `overtime_multiplier`, `bonus_rate`, `commission_rate`) via `/api/employees`.
 3. **TEST 13 Verification:** Verified Marc Tremblay's `bonus_rate == 0.00` / `3675.00 CAD` calculation consistency, live ephemeral HTTP `/api/*` endpoint JSON contracts, client-scoped remittance isolation, and decoded `frontend/index.html` API integration.
+
+
+---
+
+## 13. Chapters 10, 11 & 12 Code Audit and Final Prototype Hardening (2026-11-25)
+
+Following the Milestone 5 and Milestone 6 design freeze, we conducted a full codebase audit across **Chapter 10 (HCI Layer Design)**, **Chapter 11 (Physical Architecture & Nonfunctional Requirements)**, and **Chapter 12 (Construction: Programming, Documentation, and Testing)**:
+
+### 13.1 Chapter 10 (HCI Layer) Remediations
+- **Confirmation Modal Before Irreversible Lock (`#5.1b`):** Clicking *Approve Payroll Run* now opens an explicit confirmation modal summarizing period gross/deductions/net and warning that approval permanently locks all period timesheets before `POST /api/payroll/approve` executes.
+- **Complete 5 Message Types (`Error`, `Confirmation`, `Acknowledgment`, `Delay`, `Help`):** Added live processing **Delay** banners during gateway remittances and run finalization plus an inline `? Help` quick-reference modal alongside Error, Confirmation, and Acknowledgment feedback.
+- **Plain Business Terminology (MOAIT):** Replaced raw `snake_case` enum strings (`Correction_Required`, `Pending_Approval`, `Failed_Timeout`) in user-facing badges, filter tabs, and banners with plain business labels (`Correction Required`, `Pending Approval`, `Failed Timeout`).
+- **Check Digit Validation (SIN Mod-10 Luhn) & Viewport Fit:** Added `Employee.is_valid_sin_luhn()` 9-digit Canadian SIN Mod-10 check-digit validation (masked as `***-***-NNN` in serialized payloads) and tightened table cell padding so all Employee Directory columns including `View / Edit` fit cleanly at `1280x800`.
+
+### 13.2 Chapter 11 (Physical Architecture & Security NFRs) Remediations
+- **Multi-Threaded Concurrency & Loopback Binding:** Upgraded `app.py` from single-threaded `HTTPServer` on `0.0.0.0` to `ThreadingHTTPServer` bound to `127.0.0.1` by default (`HOST` / `PORT` configurable).
+- **Authentication & Role-Based Access Control (RBAC):** Added `#0.0` Sign-In & Role Gate (`POST /api/auth/login`) issuing HMAC-SHA256 signed session tokens (`X-Session-Token`) and enforcing separation of duties across `Client Manager`, `Senior Accounting Technician`, and `Employee` roles (`HTTP 403 Forbidden` on unauthorized actions).
+- **Restricted CORS & 3-Server Environment Config:** Replaced wildcard `Access-Control-Allow-Origin: *` with origin-validated loopback/`CORS_ORIGIN` headers plus `X-Content-Type-Options: nosniff`, and added `APP_ENV` (`development` / `testing` / `production`) reported via `/api/health`.
+
+### 13.3 Chapter 12 (Construction: User Documentation & Unit/Stub Testing) Remediations
+- **Complete User Documentation (`USER_GUIDE.md`):** Added standalone operator documentation structured into **Tutorial** (coarsest grain), **Procedure Manual** (middle grain), **Command Reference** (finest grain), and a **4-Source Search/Navigation Index** including user vocabulary synonyms.
+- **Pure Unit Testing & Stub Isolation (`TEST 14` & `TEST 15`):** Extended `StatutoryRemittance.transmit(gateway_client=...)` to accept an injected gateway client or unit-test **Stub** (`StubTaxGatewayClient`) for isolated in-memory verification without database dependencies, bringing automated verification to **15/15 passing test suites**.

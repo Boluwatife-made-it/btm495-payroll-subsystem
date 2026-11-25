@@ -56,7 +56,8 @@ class EmployeeService:
             status = kwargs.get("status", "Active")
             employee = Employee(
                 employee_id=0, client_id=client_id, first_name=first_name,
-                last_name=last_name, email=email, phone=phone, hire_date=hire_date, status=status
+                last_name=last_name, email=email, phone=phone, hire_date=hire_date,
+                status=status, sin=kwargs.get("sin")
             )
 
         # 2. Hydrate BankAccount domain object (Optional 0..1 Multiplicity)

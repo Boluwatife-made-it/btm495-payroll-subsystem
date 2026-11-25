@@ -95,19 +95,20 @@ class StatutoryRemittance:
             status=row.get("status", "Calculated")
         )
 
-    def transmit(self, simulate_timeout: bool = False) -> dict:
+    def transmit(self, simulate_timeout: bool = False, gateway_client=None) -> dict:
         """
-        Contract Specification (Chapter 8, Slide 25-26):
+        Contract Specification (Chapter 8, Slide 25-26 & Chapter 12 Stub Support):
         - Method: StatutoryRemittance.transmit
         - Class: StatutoryRemittance
         - Clients: RemittanceService (UC4)
         - Associated Use Case: UC4 (Submit Statutory Remittances)
         - Responsibilities: Dispatches dual filing to CRA and Revenu Quebec gateways.
+          Supports injected gateway_client (production client or Ch. 12 unit-test stub).
         - Preconditions:
             1. self.status in {"Calculated", "Failed_Timeout"}
         - Postconditions:
-            1. If simulate_timeout == True: self.status == "Failed_Timeout", returns alert dictionary.
-            2. If simulate_timeout == False: self.status == "Acknowledged", confirmation numbers assigned.
+            1. On timeout: self.status == "Failed_Timeout", confirmation numbers remain None.
+            2. On success: self.status == "Acknowledged", confirmation numbers assigned.
         """
         if self.status not in {self.STATUS_CALCULATED, self.STATUS_FAILED_TIMEOUT}:
             raise ValueError(
@@ -116,8 +117,34 @@ class StatutoryRemittance:
             )
         self.status = self.STATUS_SUBMITTED
 
+        if gateway_client is not None:
+            try:
+                cra_receipt = gateway_client.send_filing("CRA", self.remittance_period, self.cra_total_remitted)
+                rq_receipt = gateway_client.send_filing("Revenu_Quebec", self.remittance_period, self.rq_total_remitted)
+                self.cra_confirmation_number = cra_receipt["confirmation_number"]
+                self.rq_confirmation_number = rq_receipt["confirmation_number"]
+                self.status = self.STATUS_ACKNOWLEDGED
+                return {
+                    "success": True,
+                    "status": self.status,
+                    "cra_confirmation": self.cra_confirmation_number,
+                    "rq_confirmation": self.rq_confirmation_number,
+                    "total_remitted": round(self.cra_total_remitted + self.rq_total_remitted, 2),
+                }
+            except TimeoutError:
+                self.status = self.STATUS_FAILED_TIMEOUT
+                self.cra_confirmation_number = None
+                self.rq_confirmation_number = None
+                return {
+                    "success": False,
+                    "status": self.status,
+                    "alert": "ALERT (UC4 Alt Flow 7a): Tax Authority Gateway timeout. Remittance flagged as Pending for Accounting Technician retry.",
+                }
+
         if simulate_timeout:
             self.status = self.STATUS_FAILED_TIMEOUT
+            self.cra_confirmation_number = None
+            self.rq_confirmation_number = None
             return {
                 "success": False,
                 "status": self.status,
