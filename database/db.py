@@ -35,17 +35,23 @@ class DatabaseManager:
                 print(f"[DB Warning] Could not connect to Supabase: {e}. Falling back to SQLite.")
                 self.use_supabase = False
 
+    def get_db_path(self) -> Path:
+        """Resolves active SQLite DB path dynamically (supports isolated Ch. 12 test DB)."""
+        override = os.getenv("SQLITE_DB_PATH", "").strip()
+        return Path(override) if override else SQLITE_DB_PATH
+
     def get_connection(self):
         """Returns a SQLite connection with foreign keys enabled and row factory."""
-        conn = sqlite3.connect(str(SQLITE_DB_PATH))
+        conn = sqlite3.connect(str(self.get_db_path()))
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.row_factory = sqlite3.Row
         return conn
 
     def init_database(self, force_reset=False):
         """Initializes tables and seeds test data."""
-        if force_reset and SQLITE_DB_PATH.exists():
-            SQLITE_DB_PATH.unlink()
+        target_path = self.get_db_path()
+        if force_reset and target_path.exists():
+            target_path.unlink()
 
         conn = self.get_connection()
         cursor = conn.cursor()
@@ -62,7 +68,7 @@ class DatabaseManager:
 
         conn.commit()
         conn.close()
-        print(f"[DB Info] Database successfully initialized and seeded at {SQLITE_DB_PATH.name}")
+        print(f"[DB Info] Database successfully initialized and seeded at {target_path.name}")
 
     @contextmanager
     def transaction(self):

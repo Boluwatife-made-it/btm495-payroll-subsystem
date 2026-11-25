@@ -4,15 +4,20 @@ Verifies all 5 Use Cases, 9 Domain Models, and the 4 Defensive Hedges.
 """
 
 import json
+import os
 import re
 import sys
 import threading
+import urllib.error
 import urllib.request
 from http.server import HTTPServer
 from pathlib import Path
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent))
+# Add project root to path and isolate test runs from tracked database/payroll.db (Ch. 12 Testing Isolation)
+PROJECT_ROOT = Path(__file__).parent
+TEST_DB_PATH = PROJECT_ROOT / "database" / "payroll_test.db"
+os.environ["SQLITE_DB_PATH"] = str(TEST_DB_PATH)
+sys.path.insert(0, str(PROJECT_ROOT))
 
 from app import PayrollAPIHandler
 
@@ -864,6 +869,7 @@ def run_tests():
     # 1. Ch. 10 Check Digit: Canadian SIN Mod-10 (Luhn) validation + Ch. 8 masking
     assert Employee.is_valid_sin_luhn("046 454 286") is True, "Valid Luhn SIN rejected!"
     assert Employee.is_valid_sin_luhn("046 454 268") is False, "Transposed invalid Luhn SIN accepted!"
+    assert Employee.is_valid_sin_luhn("ABC-046-454-286") is False, "Alphanumeric string with embedded digits accepted as SIN!"
     emp_with_sin = Employee(99, 101, "Nadia", "Roy", "nadia@apex.ca", "514-555-0199", "2026-10-01", sin="046-454-286")
     assert emp_with_sin.to_dict()["masked_sin"] == "***-***-286"
     try:
@@ -871,11 +877,11 @@ def run_tests():
         assert False, "Expected ValueError on invalid Mod-10 Luhn SIN!"
     except ValueError as sin_err:
         assert "Mod-10 Luhn" in str(sin_err)
-    print("  --> PASS: Ch. 10 SIN Mod-10 (Luhn) Check Digit & Privacy Masking (***-***-286) Verified.")
+    print("  --> PASS: Ch. 10 SIN Mod-10 (Luhn) Check Digit, Strict Numeric Guard & Privacy Masking (***-***-286) Verified.")
 
     # 2. Ch. 10 Frontend HCI Completeness (#5.1b Confirmation, #0.0 Auth Gate, Delay, Help, Plain UI Labels)
     from http.server import ThreadingHTTPServer
-    from app import APP_ENV, issue_session_token
+    from app import APP_ENV
     srv14 = ThreadingHTTPServer(("127.0.0.1", 0), PayrollAPIHandler)
     port14 = srv14.server_address[1]
     t14 = threading.Thread(target=srv14.serve_forever, daemon=True)
@@ -888,17 +894,82 @@ def run_tests():
             assert h_json["concurrency"] == "ThreadingHTTPServer"
             assert h_json["environment"] == APP_ENV
 
+        # CORS prefix-spoofing defense check (must reject http://localhost:8000.evil.example)
+        spoof_cors_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/health",
+            headers={"Origin": "http://localhost:8000.evil.example"},
+            method="GET",
+        )
+        with urllib.request.urlopen(spoof_cors_req, timeout=5) as cors_resp:
+            assert cors_resp.headers.get("Access-Control-Allow-Origin") == "http://localhost:8000", "CORS spoofed origin echoed!"
+
+        # HEAD request must return 200 with zero body bytes
+        head_req = urllib.request.Request(f"http://127.0.0.1:{port14}/api/health", method="HEAD")
+        with urllib.request.urlopen(head_req, timeout=5) as head_resp:
+            assert head_resp.status == 200 and head_resp.read() == b""
+
+        # End-to-end HTTP SIN persistence & masking in SQLite + alphanumeric SIN HTTP 400 rejection
+        create_sin_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/employees",
+            data=json.dumps({
+                "client_id": 101, "first_name": "Nadia", "last_name": "Roy",
+                "email": "nadia.roy@apex.ca", "sin": "046-454-286", "include_bank": False,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(create_sin_req, timeout=5) as cr_resp:
+            assert cr_resp.status == 201
+            nadia_id = json.loads(cr_resp.read().decode("utf-8"))["employee_id"]
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port14}/api/employees?client_id=101", timeout=5) as emp_list_resp:
+            emp_list_data = json.loads(emp_list_resp.read().decode("utf-8"))["employees"]
+            nadia_row = [e for e in emp_list_data if e["employee_id"] == nadia_id][0]
+            assert nadia_row["masked_sin"] == "***-***-286", f"Expected persisted masked SIN, got {nadia_row.get('masked_sin')}"
+
+        bad_alpha_sin_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/employees",
+            data=json.dumps({
+                "client_id": 101, "first_name": "Bad", "last_name": "Alpha",
+                "email": "bad.alpha@apex.ca", "sin": "ABC-046-454-286", "include_bank": False,
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_alpha_sin_req, timeout=5)
+            assert False, "Alphanumeric SIN accepted over HTTP!"
+        except urllib.error.HTTPError as alpha_err:
+            assert alpha_err.code == 400
+
         with urllib.request.urlopen(f"http://127.0.0.1:{port14}/", timeout=5) as ui_resp:
             ui_raw = ui_resp.read().decode("utf-8")
         ui_decoded = json.loads(re.search(r'<script type="__bundler/template">\s*(.*?)\s*</script>', ui_raw, re.S).group(1))
         for required_hci_token in (
             "approveModalOpen", "Confirm &amp; Lock All", "authModalOpen", "/api/auth/login",
-            "helpOpen", "delayVisible", "please wait", "const uiLabel =",
+            "helpOpen", "delayVisible", "please wait", "const uiLabel =", "SIN (Masked)", "Relevé 1 (RL-1)",
         ):
             assert required_hci_token in ui_decoded, f"Missing Ch. 10 HCI feature in frontend: {required_hci_token}"
-        print("  --> PASS: Ch. 10 Frontend Confirmation Modal (#5.1b), Sign-In Gate (#0.0), Delay, Help & Plain Labels Verified.")
+        for banned_jargon in ("0..1", "M4 Split Path", "Agency (3NF)", "Cheque (0 Bank)", "Alt Flow 7a", "per M4 feedback", "X-User-Role"):
+            assert banned_jargon not in ui_decoded, f"Developer/UML jargon leaked into UI: {banned_jargon}"
+        tm_section = ui_decoded.split("async transmitRemittance()")[1].split("async calculateRun()")[0]
+        assert "this.setState({ delayMsg: '' })" in tm_section, "transmitRemittance() missing finally delayMsg clear!"
+        print("  --> PASS: Ch. 10 Frontend Confirmation Modal (#5.1b), Sign-In Gate (#0.0), Delay Cleanup, Masked SIN & Zero Jargon Verified.")
 
         # 3. Ch. 11 Authentication & Role-Based Access Control (RBAC Separation of Duties)
+        # Unsigned X-User-Role header spoofing must be rejected with HTTP 403
+        spoof_role_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/payroll/approve",
+            data=json.dumps({"run_id": 1}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-User-Role": "Client Manager"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(spoof_role_req, timeout=5)
+            assert False, "Unsigned X-User-Role header spoofing accepted!"
+        except urllib.error.HTTPError as spoof_err:
+            assert spoof_err.code == 403
+
         login_req = urllib.request.Request(
             f"http://127.0.0.1:{port14}/api/auth/login",
             data=json.dumps({"email": "tech@mnp.ca", "role": "Senior Accounting Technician"}).encode("utf-8"),
@@ -907,7 +978,7 @@ def run_tests():
         )
         with urllib.request.urlopen(login_req, timeout=5) as l_resp:
             l_data = json.loads(l_resp.read().decode("utf-8"))
-            assert l_data["authenticated"] is True and l_data["token"]
+            assert l_data["authenticated"] is True and "." in l_data["token"]
             tech_token = l_data["token"]
 
         # Technician token must be blocked (HTTP 403) from Client Manager-only /api/payroll/approve
@@ -923,6 +994,50 @@ def run_tests():
         except urllib.error.HTTPError as http_err:
             assert http_err.code == 403, f"Expected HTTP 403 Forbidden, got {http_err.code}"
 
+        # Employee token (including pipe char in email) must be blocked from GET /api/payroll/runs (403) but allowed on /api/timesheets
+        emp_login_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/auth/login",
+            data=json.dumps({"email": "emp|test@apex.ca", "role": "Employee"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(emp_login_req, timeout=5) as el_resp:
+            emp_token = json.loads(el_resp.read().decode("utf-8"))["token"]
+
+        emp_forbid_get = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/payroll/runs?client_id=101",
+            headers={"X-Session-Token": emp_token},
+            method="GET",
+        )
+        try:
+            urllib.request.urlopen(emp_forbid_get, timeout=5)
+            assert False, "Employee token was allowed to read /api/payroll/runs!"
+        except urllib.error.HTTPError as emp_get_err:
+            assert emp_get_err.code == 403
+
+        emp_ok_get = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/timesheets?client_id=101",
+            headers={"X-Session-Token": emp_token},
+            method="GET",
+        )
+        with urllib.request.urlopen(emp_ok_get, timeout=5) as emp_ts_resp:
+            assert emp_ts_resp.status == 200
+
+        # Production APP_ENV must reject unauthenticated API calls while keeping /api/health open
+        prev_env = os.environ.get("APP_ENV")
+        os.environ["APP_ENV"] = "production"
+        try:
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port14}/api/employees?client_id=101", timeout=5)
+                assert False, "Production mode allowed unauthenticated API call!"
+            except urllib.error.HTTPError as prod_err:
+                assert prod_err.code == 403
+        finally:
+            if prev_env is None:
+                os.environ.pop("APP_ENV", None)
+            else:
+                os.environ["APP_ENV"] = prev_env
+
         # Tampered token must be blocked (HTTP 403)
         bad_tok_req = urllib.request.Request(
             f"http://127.0.0.1:{port14}/api/payroll/calculate",
@@ -935,7 +1050,7 @@ def run_tests():
             assert False, "Auth failure: Tampered token accepted!"
         except urllib.error.HTTPError as http_err2:
             assert http_err2.code == 403
-        print("  --> PASS: Ch. 11 ThreadingHTTPServer, Non-Wildcard CORS, HMAC Login & RBAC 403 Enforcement Verified.")
+        print("  --> PASS: Ch. 11 ThreadingHTTPServer, Strict CORS, Base64-HMAC Token, GET/POST RBAC & Production Gate Verified.")
     finally:
         srv14.shutdown()
         srv14.server_close()
@@ -978,14 +1093,27 @@ def run_tests():
     user_guide_path = Path(__file__).parent / "USER_GUIDE.md"
     assert user_guide_path.exists(), "Ch. 12 User Documentation (USER_GUIDE.md) missing!"
     ug_text = user_guide_path.read_text(encoding="utf-8")
-    for doc_section in ("Part 1: System Tutorial", "Part 2: Procedure Manual", "Part 3: Command & Function Reference", "User Synonyms Supported"):
+    for doc_section in (
+        "Part 1: System Tutorial",
+        "Part 2: Procedure Manual",
+        "Part 3: Command & Function Reference",
+        "User Synonyms Supported",
+        "Part 5: Glossary of Payroll & Statutory Terms",
+    ):
         assert doc_section in ug_text, f"Missing Ch. 12 User Documentation component: {doc_section}"
-    print("  --> PASS: Ch. 12 Three-Grain User Documentation (Tutorial, Procedure Manual, Reference + Synonym Index) Verified.")
+    print("  --> PASS: Ch. 12 Three-Grain User Documentation (Tutorial, Procedure Manual, Reference, Synonym Index & Glossary) Verified.")
 
     print("\n==================================================================")
     print(" ALL 15 INTEGRATION & UNIT TEST SUITES PASSED: 100% SUCCESS")
     print(" ALL 5 USE CASES, CH 7/8/9/10/11/12 AUDITS & M3/M4/M5/M6 ALIGNED")
     print("==================================================================")
 
+
 if __name__ == "__main__":
-    run_tests()
+    try:
+        run_tests()
+    finally:
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(TEST_DB_PATH) + suffix)
+            if p.exists():
+                p.unlink()

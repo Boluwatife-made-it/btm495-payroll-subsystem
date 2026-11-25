@@ -46,6 +46,7 @@ CREATE TABLE employees (
     phone VARCHAR(20) NOT NULL,
     hire_date DATE NOT NULL,
     status VARCHAR(20) NOT NULL CHECK (status IN ('Active', 'On Leave', 'Terminated')),
+    masked_sin VARCHAR(15),
     FOREIGN KEY (client_id) REFERENCES clients(client_id) ON DELETE CASCADE
 );
 

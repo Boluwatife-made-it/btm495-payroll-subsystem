@@ -7,6 +7,7 @@ Aligns with Dennis, Wixom & Tegarden (Chapter 5: Structural Modeling):
 """
 
 from dataclasses import dataclass
+import re
 from typing import Optional
 
 
@@ -22,6 +23,7 @@ class EmployeeProfileUpdate:
     email: Optional[str] = None
     phone: Optional[str] = None
     status: Optional[str] = None
+    sin: Optional[str] = None
     job_title: Optional[str] = None
     department: Optional[str] = None
     employment_type: Optional[str] = None
@@ -33,7 +35,7 @@ class EmployeeProfileUpdate:
     def __post_init__(self):
         self.employee_id = int(self.employee_id)
         for field_name in (
-            "first_name", "last_name", "email", "phone", "status",
+            "first_name", "last_name", "email", "phone", "status", "sin",
             "job_title", "department", "employment_type",
             "institution_number", "transit_number", "account_number", "account_type"
         ):
@@ -44,7 +46,7 @@ class EmployeeProfileUpdate:
     def has_employee_fields(self) -> bool:
         return any(
             getattr(self, field_name) is not None
-            for field_name in ("first_name", "last_name", "email", "phone", "status")
+            for field_name in ("first_name", "last_name", "email", "phone", "status", "sin")
         )
 
     def has_bank_fields(self) -> bool:
@@ -69,6 +71,7 @@ class EmployeeProfileUpdate:
             email=data.get("email"),
             phone=data.get("phone"),
             status=data.get("status"),
+            sin=data.get("sin"),
             job_title=data.get("job_title"),
             department=data.get("department"),
             employment_type=data.get("employment_type"),
@@ -84,7 +87,8 @@ class Employee:
 
     def __init__(self, employee_id: int, client_id: int, first_name: str, 
                  last_name: str, email: str, phone: str, hire_date: str, 
-                 status: str = "Active", bank_account = None, sin: Optional[str] = None):
+                 status: str = "Active", bank_account = None,
+                 sin: Optional[str] = None, masked_sin: Optional[str] = None):
         self.employee_id = int(employee_id)
         self.client_id = int(client_id)
         self.first_name = str(first_name).strip()
@@ -101,14 +105,16 @@ class Employee:
         self.bank_account = bank_account
 
         if sin is not None and str(sin).strip() != "":
-            digits = "".join(ch for ch in str(sin) if ch.isdigit())
-            if not self.is_valid_sin_luhn(digits):
+            if not self.is_valid_sin_luhn(sin):
                 raise ValueError(
                     f"Check digit validation failed (Ch. 10 SIN Mod-10 Luhn): '{sin}' is not a valid 9-digit Canadian SIN."
                 )
+            digits = "".join(ch for ch in str(sin) if ch.isdigit())
             self._sin = digits
+            self._masked_sin = f"***-***-{digits[-3:]}"
         else:
             self._sin = None
+            self._masked_sin = str(masked_sin).strip() if masked_sin else None
         
         if status not in self.VALID_STATUSES:
             raise ValueError(f"Invalid status '{status}'. Must be one of {self.VALID_STATUSES}")
@@ -118,9 +124,12 @@ class Employee:
     def is_valid_sin_luhn(sin: str) -> bool:
         """
         Validates a 9-digit Canadian Social Insurance Number using the Mod-10 (Luhn) check digit algorithm
-        (Chapter 10 Input Validation: Check Digit).
+        (Chapter 10 Input Validation: Check Digit). Rejects non-digit/space/hyphen characters.
         """
-        digits = "".join(ch for ch in str(sin or "") if ch.isdigit())
+        raw = str(sin or "").strip()
+        if not raw or not re.fullmatch(r"[\d\s-]+", raw):
+            return False
+        digits = "".join(ch for ch in raw if ch.isdigit())
         if len(digits) != 9 or digits == "000000000":
             return False
         total = 0
@@ -135,9 +144,7 @@ class Employee:
 
     def get_masked_sin(self) -> Optional[str]:
         """Returns masked SIN (***-***-NNN) preserving Ch. 8 Information Hiding & Law 25 privacy."""
-        if not self._sin:
-            return None
-        return f"***-***-{self._sin[-3:]}"
+        return self._masked_sin
 
     @staticmethod
     def format_full_name(first_name: str, last_name: str) -> str:
@@ -167,7 +174,8 @@ class Employee:
             email=row["email"],
             phone=row["phone"],
             hire_date=row["hire_date"],
-            status=row.get("status", "Active")
+            status=row.get("status", "Active"),
+            masked_sin=row.get("masked_sin"),
         )
 
     def update_status(self, new_status: str) -> bool:

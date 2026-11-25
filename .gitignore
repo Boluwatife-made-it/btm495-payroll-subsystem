@@ -218,3 +218,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Isolated Ch. 12 test-runner SQLite database
+database/payroll_test.db*

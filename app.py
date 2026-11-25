@@ -4,10 +4,12 @@ Unified REST API Server with built-in HTTP engine and zero third-party dependenc
 Exposes JSON endpoints for Claude Design frontend and automated testing.
 """
 
+import base64
 import hashlib
 import hmac
 import json
 import os
+import re
 import sys
 import urllib.parse
 import webbrowser
@@ -46,28 +48,51 @@ ROLE_PERMISSIONS = {
     },
     "Client Manager": {
         "/api/employees", "/api/employees/update",
+        "/api/timesheets/return-for-correction",
         "/api/payroll/approve", "/api/payroll/reject",
         "/api/payroll/tax-slips/generate", "/api/compensation/update",
     },
     "Employee": {
-        "/api/timesheets/submit", "/api/timesheets/update", "/api/timesheets/attendance",
+        "/api/timesheets/submit", "/api/timesheets/update",
+        "/api/timesheets/attendance", "/api/timesheets/revalidate",
     },
+}
+
+EMPLOYEE_FORBIDDEN_GET_PATHS = {
+    "/api/compensation/audit",
+    "/api/remittances",
+    "/api/payroll/runs",
+    "/api/payroll/stubs",
+    "/api/payroll/tax-slips",
 }
 
 
 def issue_session_token(email: str, role: str) -> str:
-    payload = f"{email.strip().lower()}|{role}"
-    sig = hmac.new(SESSION_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
-    return f"{payload}|{sig}"
+    payload_bytes = json.dumps(
+        {"email": email.strip().lower(), "role": role},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    b64_payload = base64.urlsafe_b64encode(payload_bytes).decode("ascii").rstrip("=")
+    sig = hmac.new(SESSION_SECRET.encode("utf-8"), b64_payload.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{b64_payload}.{sig}"
 
 
 def verify_session_token(token: str):
-    parts = str(token or "").split("|")
-    if len(parts) != 3:
+    raw = str(token or "").strip()
+    if "." not in raw:
         return None
-    email, role, sig = parts
-    expected = hmac.new(SESSION_SECRET.encode("utf-8"), f"{email}|{role}".encode("utf-8"), hashlib.sha256).hexdigest()[:24]
-    if hmac.compare_digest(sig, expected) and role in ROLE_PERMISSIONS:
+    b64_payload, sig = raw.split(".", 1)
+    expected = hmac.new(SESSION_SECRET.encode("utf-8"), b64_payload.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    try:
+        padded = b64_payload + "=" * (-len(b64_payload) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        return None
+    email = data.get("email")
+    role = data.get("role")
+    if isinstance(email, str) and role in ROLE_PERMISSIONS:
         return {"email": email, "role": role}
     return None
 
@@ -80,7 +105,7 @@ class PayrollAPIHandler(BaseHTTPRequestHandler):
         if configured:
             return configured
         req_origin = self.headers.get("Origin", "").strip()
-        if req_origin.startswith("http://localhost:") or req_origin.startswith("http://127.0.0.1:"):
+        if req_origin and re.fullmatch(r"http://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?", req_origin):
             return req_origin
         return "http://localhost:8000"
 
@@ -89,35 +114,52 @@ class PayrollAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Access-Control-Allow-Origin", self._resolve_cors_origin())
         self.send_header("Vary", "Origin")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Role, X-Session-Token")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Session-Token")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
 
-    def _authorize_post(self, path: str):
-        """
-        Chapter 11 Security NFR (Authentication & Access Control):
-        Verifies signed session token or explicit X-User-Role header when supplied.
-        """
-        if path == "/api/auth/login":
-            return None
+    def _extract_verified_role(self):
         token = self.headers.get("X-Session-Token", "").strip()
         auth_hdr = self.headers.get("Authorization", "").strip()
         if auth_hdr.startswith("Bearer "):
             token = auth_hdr[7:].strip()
         role_hdr = self.headers.get("X-User-Role", "").strip()
 
-        active_role = None
         if token:
             verified = verify_session_token(token)
             if not verified:
                 raise PermissionError("Authentication failed: Invalid or tampered session token.")
-            active_role = verified["role"]
-        elif role_hdr:
-            if role_hdr not in ROLE_PERMISSIONS:
-                raise PermissionError(f"Access control denied: Unknown role '{role_hdr}'.")
-            active_role = role_hdr
+            return verified["role"]
 
+        if role_hdr:
+            raise PermissionError(
+                "Authentication required: Unsigned X-User-Role header is rejected; sign in via /api/auth/login."
+            )
+
+        current_env = os.getenv("APP_ENV", APP_ENV).strip().lower()
+        if current_env == "production":
+            raise PermissionError("Authentication required: Production environment requires a signed X-Session-Token.")
+        return None
+
+    def _authorize_get(self, path: str):
+        if path in ("/", "/index.html", "/api/health"):
+            return None
+        active_role = self._extract_verified_role()
+        if active_role == "Employee" and path in EMPLOYEE_FORBIDDEN_GET_PATHS:
+            raise PermissionError(
+                f"Access control denied (Ch. 11 Authorization): Role 'Employee' cannot read '{path}'."
+            )
+        return active_role
+
+    def _authorize_post(self, path: str):
+        """
+        Chapter 11 Security NFR (Authentication & Access Control):
+        Verifies signed HMAC session token and enforces role-based separation of duties.
+        """
+        if path == "/api/auth/login":
+            return None
+        active_role = self._extract_verified_role()
         if active_role is not None and path not in ROLE_PERMISSIONS.get(active_role, set()):
             raise PermissionError(
                 f"Access control denied (Ch. 11 Authorization): Role '{active_role}' is not permitted to execute '{path}'."
@@ -129,8 +171,28 @@ class PayrollAPIHandler(BaseHTTPRequestHandler):
         self._set_headers(204)
 
     def do_HEAD(self):
-        """Handles HEAD requests identically to GET."""
-        self.do_GET()
+        """Handles HEAD requests by returning headers only without a response body."""
+        parsed_url = urllib.parse.urlparse(self.path)
+        path = parsed_url.path
+        try:
+            self._authorize_get(path)
+            if path in ("/", "/index.html"):
+                html_path = Path(__file__).parent / "frontend" / "index.html"
+                if html_path.exists():
+                    self._set_headers(200, content_type="text/html; charset=utf-8")
+                else:
+                    self._set_headers(404, content_type="text/plain")
+            elif path in {
+                "/api/health", "/api/clients", "/api/employees", "/api/timesheets",
+                "/api/timesheets/attendance", "/api/compensation/audit",
+                "/api/remittances", "/api/payroll/runs", "/api/payroll/stubs",
+                "/api/payroll/tax-slips",
+            }:
+                self._set_headers(200)
+            else:
+                self._set_headers(404)
+        except PermissionError:
+            self._set_headers(403)
 
     def _parse_body(self):
         content_length = int(self.headers.get("Content-Length", 0))
@@ -145,6 +207,8 @@ class PayrollAPIHandler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed_url.query)
 
         try:
+            self._authorize_get(path)
+
             # 0. Serve Frontend UI Dashboard
             if path in ("/", "/index.html"):
                 html_path = Path(__file__).parent / "frontend" / "index.html"
@@ -240,6 +304,9 @@ class PayrollAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(404)
                 self.wfile.write(json.dumps({"error": f"Endpoint '{path}' not found."}).encode("utf-8"))
 
+        except PermissionError as pe:
+            self._set_headers(403)
+            self.wfile.write(json.dumps({"error": "Forbidden", "message": str(pe)}).encode("utf-8"))
         except Exception as e:
             self._set_headers(500)
             self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))

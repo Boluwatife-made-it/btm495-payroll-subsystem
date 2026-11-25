@@ -72,12 +72,12 @@ class EmployeeRepository:
         in the data management tier (Chapter 9 Transaction Atomicity).
         """
         with db.transaction():
-            # 1. Insert Employee entity
+            # 1. Insert Employee entity (persisting only masked_sin per Ch. 8 Information Hiding & Law 25)
             emp_id = db.execute(
-                """INSERT INTO employees (client_id, first_name, last_name, email, phone, hire_date, status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO employees (client_id, first_name, last_name, email, phone, hire_date, status, masked_sin)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (employee.client_id, employee.first_name, employee.last_name, employee.email,
-                 employee.phone, employee.hire_date, employee.status)
+                 employee.phone, employee.hire_date, employee.status, employee.get_masked_sin())
             )
             employee.employee_id = emp_id
 
@@ -113,16 +113,25 @@ class EmployeeRepository:
         """
         with db.transaction():
             if profile.has_employee_fields():
+                masked_sin_val = None
+                if profile.sin is not None and profile.sin != "":
+                    if not Employee.is_valid_sin_luhn(profile.sin):
+                        raise ValueError(
+                            f"Check digit validation failed (Ch. 10 SIN Mod-10 Luhn): '{profile.sin}' is not a valid 9-digit Canadian SIN."
+                        )
+                    digits = "".join(ch for ch in profile.sin if ch.isdigit())
+                    masked_sin_val = f"***-***-{digits[-3:]}"
                 db.execute(
                     """UPDATE employees
                        SET first_name = COALESCE(?, first_name),
                            last_name = COALESCE(?, last_name),
                            email = COALESCE(?, email),
                            phone = COALESCE(?, phone),
-                           status = COALESCE(?, status)
+                           status = COALESCE(?, status),
+                           masked_sin = COALESCE(?, masked_sin)
                        WHERE employee_id = ?""",
                     (profile.first_name, profile.last_name, profile.email,
-                     profile.phone, profile.status, profile.employee_id)
+                     profile.phone, profile.status, masked_sin_val, profile.employee_id)
                 )
 
             if profile.has_bank_fields():

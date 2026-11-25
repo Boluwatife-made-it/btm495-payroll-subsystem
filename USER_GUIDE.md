@@ -14,6 +14,7 @@ Welcome to the operator manual for the **MNP Multi-Tenant Cloud Payroll Manageme
    - [Procedure 2.5: Generate Year-End T4 and Releve 1 Tax Slips](#procedure-25-generate-year-end-t4-and-releve-1-tax-slips)
 3. [Part 3: Command & Function Reference (Finest Grain — Single Controls)](#part-3-command--function-reference-finest-grain--single-controls)
 4. [Part 4: Search & Navigation Index (Commands, Concepts, Tasks & Synonyms)](#part-4-search--navigation-index-commands-concepts-tasks--synonyms)
+5. [Part 5: Glossary of Payroll & Statutory Terms](#part-5-glossary-of-payroll--statutory-terms)
 
 ---
 
@@ -95,3 +96,20 @@ The MNP Cloud Payroll Subsystem separates every client company into an isolated 
 | **Pay Stub** | Output Report | *paycheck, pay advice, releve de paie, earnings slip* | `Payroll Run & Pay Stubs` -> `View Pay Stub` |
 | **T4 / Releve 1 (RL-1)** | Output Report | *year-end tax forms, annual slips, CRA slip, Quebec slip* | `Payroll Run & Pay Stubs` -> `Generate Tax Slips` |
 | **Retry Transmission** | UI Command | *resend taxes, gateway timeout, failed filing, PD7A, TPZ-1015* | `Statutory Remittances` -> `Retry CRA/RQ Transmission` |
+
+---
+
+## Part 5: Glossary of Payroll & Statutory Terms
+
+| Term | Definition |
+|---|---|
+| **CPA Standard 005 (3+5 Digits)** | Canadian Payments Association direct-deposit routing format requiring a 3-digit Financial Institution Number (e.g., `001` BMO) and a 5-digit Branch Transit Number. |
+| **CRA PD7A** | Statement of Account for Current Source Deductions filed with the Canada Revenue Agency covering Federal Income Tax and Employment Insurance (`EI`). |
+| **EI (Employment Insurance)** | Federal statutory payroll deduction remitted to the Canada Revenue Agency alongside federal income tax withholdings. |
+| **Mod-10 (Luhn) Check Digit** | Mathematical checksum algorithm used to validate 9-digit Canadian Social Insurance Numbers (`SIN`), catching single-digit typos and adjacent transpositions at data entry. |
+| **QPIP (Quebec Parental Insurance Plan)** | Provincial parental leave deduction (`RQAP`) withheld from Quebec employees and remitted to Revenu Quebec. |
+| **QPP (Quebec Pension Plan)** | Provincial retirement pension contribution (`RRQ`) withheld from Quebec employees in place of federal CPP and remitted to Revenu Quebec. |
+| **Releve 1 (RL-1)** | Annual provincial slip issued to Quebec employees and filed with Revenu Quebec reporting provincial employment income, QPP, QPIP, and Quebec income tax deducted. |
+| **SOX Section 404 Audit Trail** | Immutable, append-only history (`pay_change_history`) recording previous rate, new rate, delta, business justification, timestamp, and authorizing user for every wage change. |
+| **T4 Statement of Remuneration Paid** | Annual federal slip issued to employees and filed with the CRA summarizing calendar-year employment income, EI premiums, and federal income tax deducted. |
+| **TPZ-1015.R.14.1** | Periodic provincial remittance form filed with Revenu Quebec covering Quebec Income Tax, QPP contributions, and QPIP premiums. |
