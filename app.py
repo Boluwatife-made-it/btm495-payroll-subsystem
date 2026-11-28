@@ -1,7 +1,7 @@
 """
 MNP Centralized Cloud-Based Payroll Subsystem (BTM 495 Working Prototype)
 Unified REST API Server with built-in HTTP engine and zero third-party dependency lock.
-Exposes JSON endpoints for Claude Design frontend and automated testing.
+Exposes JSON endpoints for the MNP Cloud Payroll web frontend and automated testing.
 """
 
 import base64

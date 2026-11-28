@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- MNP CENTRALIZED CLOUD-BASED PAYROLL SUBSYSTEM (BTM 495 PROTOTYPE)
 -- MASTER DATABASE SCHEMA: PostgreSQL & SQLite Dual-Engine DDL
--- Strictly models the 9 Core UML Classes across 5 Approved Use Cases
+-- Strictly models all 13 Core UML Classes (3NF) across 5 Approved Use Cases
 -- Includes the 4 Defensive Hedges: Tenant Isolation, Status Enums,
 -- Quebec Dual-Remittance Split, and SOX-Compliant Audit Trails.
 -- ==============================================================================
@@ -52,7 +52,7 @@ CREATE TABLE employees (
 
 -- ------------------------------------------------------------------------------
 -- 3. BANK_ACCOUNTS TABLE (Use Case 1: Direct Deposit Details)
--- Encapsulates routing validation and masking. Plain 1-to-1 association with Employee.
+-- Encapsulates routing validation and masking. Optional 1-to-0..1 association with Employee.
 -- ------------------------------------------------------------------------------
 CREATE TABLE bank_accounts (
     account_id INTEGER PRIMARY KEY,

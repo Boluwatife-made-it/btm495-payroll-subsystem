@@ -576,3 +576,27 @@ Following the Milestone 5 and Milestone 6 design freeze, we conducted a full cod
 ### 13.3 Chapter 12 (Construction: User Documentation & Unit/Stub Testing) Remediations
 - **Complete User Documentation (`USER_GUIDE.md`):** Added standalone operator documentation structured into **Tutorial** (coarsest grain), **Procedure Manual** (middle grain), **Command Reference** (finest grain), a **Search/Navigation Index** with user vocabulary synonyms, and a **Payroll & Statutory Glossary**.
 - **Pure Unit Testing & Stub Isolation (`TEST 14` & `TEST 15`):** Extended `StatutoryRemittance.transmit(gateway_client=...)` to accept an injected gateway client or unit-test **Stub** (`StubTaxGatewayClient`) for isolated in-memory verification without database dependencies, bringing automated verification to **15/15 passing test suites**.
+
+
+---
+
+## 14. Chapter 13: Installation, Migration Plan & Post-Implementation Operations (2026-11-28)
+
+To close out the complete SDLC lifecycle across Chapters 1 through 13, the production rollout of the MNP Cloud Payroll Subsystem follows Kurt Lewin's three-stage change model (**Unfreeze -> Move -> Refreeze**):
+
+### 14.1 Migration Plan: Technical Conversion & Change Management
+- **Technical Conversion (Hardware -> Software -> Automated Data Conversion):**
+  - *Strategy (Risk-First Ranking):* Because payroll and dual CRA/Revenu Quebec statutory remittances cannot tolerate silent calculation bugs, MNP begins with a **Parallel + Pilot** conversion on a small set of representative client tenants (comparing legacy and cloud pay-stub outputs to the penny), followed by a **Phased** rollout across remaining client firms.
+  - *Data Conversion:* Automated ETL conversion scripts migrate legacy employee profiles, bank routing numbers (CPA Standard 005), and year-to-date earnings into the 3NF PostgreSQL schema.
+- **Organizational Change Management (4 Steps):**
+  1. **Revise Management Policies:** Management updates formal **SOPs** (written payroll cutoffs and digital approval rules), aligns **measurements and rewards** to error-free digital runs, and commits **resource allocation** (direct funding for training/support + symbolic executive commitment).
+  2. **Assess Costs and Benefits:** Separate cost-benefit lists for MNP as an organization and for each adopter group (specifically addressing **middle managers / client managers** whose approval oversight changes).
+  3. **Motivate Adoption:** Lead with an **informational strategy** emphasizing **problem reduction** (eliminating manual dual CRA/RQ math and rejected payroll rework) and empower **Ready Adopters (20 to 30%)** to bring along **Reluctant Adopters (40 to 60%)**.
+  4. **Conduct Training (20/80 Task Focus):** Train users on core job tasks (the 20% of payroll functions used 80% of the time) using a blend of **CBT** (high reach across client offices), **classroom sessions**, and **one-on-one coaching** for Senior Accounting Technicians.
+
+### 14.2 Post-Implementation Operations (Refreeze)
+- **System Support:** Handoff from project team to the Operations Group using online self-service (`USER_GUIDE.md` + `? Help`), **Level I Help Desk** (~80% resolution), and **Level II Payroll Specialists** (trained during implementation/testing, receiving escalated 8-field **Problem Reports**).
+- **System Maintenance & Change Control:** All five change request sources (problem reports, users, other projects, underlying software upgrades, senior management) route through the **Project Manager** and **Change Committee** (for feasibility and priority) before assignment to an analyst and programmer.
+- **Project Assessment:**
+  - *Project Team Review (right after implementation):* Individual self-reviews compiled by the PM into an **anonymous Lessons Learned** document (never naming individuals).
+  - *System Review (several months post-launch):* Compares estimated vs. actual operating costs and payroll-processing savings to establish baseline metrics for future MNP engagements.

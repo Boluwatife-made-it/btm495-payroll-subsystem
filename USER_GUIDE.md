@@ -15,6 +15,7 @@ Welcome to the operator manual for the **MNP Multi-Tenant Cloud Payroll Manageme
 3. [Part 3: Command & Function Reference (Finest Grain — Single Controls)](#part-3-command--function-reference-finest-grain--single-controls)
 4. [Part 4: Search & Navigation Index (Commands, Concepts, Tasks & Synonyms)](#part-4-search--navigation-index-commands-concepts-tasks--synonyms)
 5. [Part 5: Glossary of Payroll & Statutory Terms](#part-5-glossary-of-payroll--statutory-terms)
+6. [Part 6: System Support, Help Desk Escalation & Problem Report Template](#part-6-system-support-help-desk-escalation--problem-report-template)
 
 ---
 
@@ -113,3 +114,28 @@ The MNP Cloud Payroll Subsystem separates every client company into an isolated 
 | **SOX Section 404 Audit Trail** | Immutable, append-only history (`pay_change_history`) recording previous rate, new rate, delta, business justification, timestamp, and authorizing user for every wage change. |
 | **T4 Statement of Remuneration Paid** | Annual federal slip issued to employees and filed with the CRA summarizing calendar-year employment income, EI premiums, and federal income tax deducted. |
 | **TPZ-1015.R.14.1** | Periodic provincial remittance form filed with Revenu Quebec covering Quebec Income Tax, QPP contributions, and QPIP premiums. |
+
+
+---
+
+## Part 6: System Support, Help Desk Escalation & Problem Report Template
+
+Once the MNP Cloud Payroll Subsystem transitions from the project team to the **Operations Group**, users follow a four-tier support funnel:
+
+1. **On-Demand Online Support (Self-Service):** Check the in-app `? Help` panel, this User Guide, and the Glossary first (lowest cost, instant resolution).
+2. **Help Desk Level I (General Support):** Broad technical staff supporting all MNP systems; resolves approximately **80%** of user questions (password resets, browser settings, standard navigation).
+3. **Help Desk Level II (Payroll Specialist):** Trained during implementation and testing specifically on the MNP Cloud Payroll Subsystem; handles the remaining **20%** escalated from Level I via a **Problem Report**.
+4. **System Maintenance (Change Requests):** Bugs requiring code changes are routed through the **Project Manager** and prioritized by the **Change Committee** before reaching an analyst and programmer.
+
+### Standard Problem Report Template (8 Required Elements)
+
+| # | Field | Example Entry |
+|---|---|---|
+| 1 | **Time and Date of Report** | `2026-12-03 14:22 EST` |
+| 2 | **Support Person Contact (Name, Email, Telephone)** | `Alex Chen, helpdesk@mnp.ca, 514-555-0140` |
+| 3 | **Reporter Contact (Name, Email, Telephone)** | `Bolu Olayinka, b.olayinka@mnp.ca, 514-555-0192` |
+| 4 | **Software and/or Hardware Causing Problem** | `MNP Cloud Payroll Subsystem v2.0 (Statutory Remittance Module)` |
+| 5 | **Location of the Problem** | `Montreal Office — Client #101 (Apex Logistics Inc.), Screen #4.1` |
+| 6 | **Description of the Problem** | `Revenu Quebec TPZ-1015 gateway returned HTTP 504 timeout on first transmission attempt.` |
+| 7 | **Action Taken** | `Verified CRA receipt stored; verified rq_confirmation_number remained NULL; executed idempotent retry.` |
+| 8 | **Disposition** | `Fixed at Level II` or `Forwarded to System Maintenance (Change Request)` |
