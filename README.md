@@ -298,7 +298,7 @@ btm495-payroll-subsystem/
 
 ## 8. Continuous Refactoring & Design Audit Log
 
-To ensure our implementation aligns with textbook software engineering principles and the behavioral/structural modeling rules taught in BTM 495 (Chapters 6 and 7), our team conducted a comprehensive design audit and executed the following refactors:
+To ensure our implementation aligns with textbook software engineering principles and the behavioral/structural modeling rules taught in BTM 495 (Chapters 6 and 7), our team conducted a full design audit and executed the following refactors:
 
 ### Sprint Update: 2026-11-01 15:30 EDT  -  Domain Model Integrity & State Machine Refactor (Phase 1: Core Domain)
 
@@ -591,7 +591,7 @@ To close out the complete SDLC lifecycle across Chapters 1 through 13, the produ
 - **Organizational Change Management (4 Steps):**
   1. **Revise Management Policies:** Management updates formal **SOPs** (written payroll cutoffs and digital approval rules), aligns **measurements and rewards** to error-free digital runs, and commits **resource allocation** (direct funding for training/support + symbolic executive commitment).
   2. **Assess Costs and Benefits:** Separate cost-benefit lists for MNP as an organization and for each adopter group (specifically addressing **middle managers / client managers** whose approval oversight changes).
-  3. **Motivate Adoption:** Lead with an **informational strategy** emphasizing **problem reduction** (eliminating manual dual CRA/RQ math and rejected payroll rework) and empower **Ready Adopters (20 to 30%)** to bring along **Reluctant Adopters (40 to 60%)**.
+  3. **Motivate Adoption:** Lead with an **informational strategy** emphasizing **problem reduction** (eliminating manual dual CRA/RQ math and rejected payroll rework) and support **Ready Adopters (20 to 30%)** to bring along **Reluctant Adopters (40 to 60%)**.
   4. **Conduct Training (20/80 Task Focus):** Train users on core job tasks (the 20% of payroll functions used 80% of the time) using a blend of **CBT** (high reach across client offices), **classroom sessions**, and **one-on-one coaching** for Senior Accounting Technicians.
 
 ### 14.2 Post-Implementation Operations (Refreeze)

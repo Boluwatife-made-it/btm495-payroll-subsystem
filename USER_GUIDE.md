@@ -1,25 +1,25 @@
-# MNP Cloud Payroll Subsystem — User Documentation Guide
+# MNP Cloud Payroll Subsystem: User Documentation Guide
 
 Welcome to the operator manual for the **MNP Multi-Tenant Cloud Payroll Management Subsystem**. While `README.md` provides **System Documentation** for developers and architects, this guide provides **User Documentation** organized into three progressive levels of detail (**Tutorial**, **Procedure Manual**, and **Reference Document**) plus a searchable **Index with Common Synonyms**.
 
 ---
 
 ## Table of Contents (Navigation Control 1)
-1. [Part 1: System Tutorial (Coarsest Grain — Getting Oriented)](#part-1-system-tutorial-coarsest-grain--getting-oriented)
-2. [Part 2: Procedure Manual (Middle Grain — Step-by-Step Business Tasks)](#part-2-procedure-manual-middle-grain--step-by-step-business-tasks)
+1. [Part 1: System Tutorial (Coarsest Grain: Getting Oriented)](#part-1-system-tutorial-coarsest-grain--getting-oriented)
+2. [Part 2: Procedure Manual (Middle Grain: Step-by-Step Business Tasks)](#part-2-procedure-manual-middle-grain--step-by-step-business-tasks)
    - [Procedure 2.1: Onboard a New Employee (Direct Deposit or Cheque)](#procedure-21-onboard-a-new-employee-direct-deposit-or-cheque)
    - [Procedure 2.2: Return, Correct, and Revalidate a Disputed Timesheet](#procedure-22-return-correct-and-revalidate-a-disputed-timesheet)
    - [Procedure 2.3: Review, Reject/Recalculate, or Approve a Payroll Run](#procedure-23-review-rejectrecalculate-or-approve-a-payroll-run)
    - [Procedure 2.4: Transmit & Retry CRA and Revenu Quebec Remittances](#procedure-24-transmit--retry-cra-and-revenu-quebec-remittances)
    - [Procedure 2.5: Generate Year-End T4 and Releve 1 Tax Slips](#procedure-25-generate-year-end-t4-and-releve-1-tax-slips)
-3. [Part 3: Command & Function Reference (Finest Grain — Single Controls)](#part-3-command--function-reference-finest-grain--single-controls)
+3. [Part 3: Command & Function Reference (Finest Grain: Single Controls)](#part-3-command--function-reference-finest-grain--single-controls)
 4. [Part 4: Search & Navigation Index (Commands, Concepts, Tasks & Synonyms)](#part-4-search--navigation-index-commands-concepts-tasks--synonyms)
 5. [Part 5: Glossary of Payroll & Statutory Terms](#part-5-glossary-of-payroll--statutory-terms)
 6. [Part 6: System Support, Help Desk Escalation & Problem Report Template](#part-6-system-support-help-desk-escalation--problem-report-template)
 
 ---
 
-## Part 1: System Tutorial (Coarsest Grain — Getting Oriented)
+## Part 1: System Tutorial (Coarsest Grain: Getting Oriented)
 
 The MNP Cloud Payroll Subsystem separates every client company into an isolated multi-tenant workspace (for example, **Client #101: Apex Logistics Inc.** and **Client #102: Boulangerie St-Laurent**).
 
@@ -33,7 +33,7 @@ The MNP Cloud Payroll Subsystem separates every client company into an isolated 
 
 ---
 
-## Part 2: Procedure Manual (Middle Grain — Step-by-Step Business Tasks)
+## Part 2: Procedure Manual (Middle Grain: Step-by-Step Business Tasks)
 
 ### Procedure 2.1: Onboard a New Employee (Direct Deposit or Cheque)
 1. Open **Employee & Client Management** in the left sidebar and click **+ Add Employee**.
@@ -68,7 +68,7 @@ The MNP Cloud Payroll Subsystem separates every client company into an isolated 
 
 ---
 
-## Part 3: Command & Function Reference (Finest Grain — Single Controls)
+## Part 3: Command & Function Reference (Finest Grain: Single Controls)
 
 | Control / Button | Location | Exact Function Performed |
 |---|---|---|
@@ -135,7 +135,7 @@ Once the MNP Cloud Payroll Subsystem transitions from the project team to the **
 | 2 | **Support Person Contact (Name, Email, Telephone)** | `Alex Chen, helpdesk@mnp.ca, 514-555-0140` |
 | 3 | **Reporter Contact (Name, Email, Telephone)** | `Bolu Olayinka, b.olayinka@mnp.ca, 514-555-0192` |
 | 4 | **Software and/or Hardware Causing Problem** | `MNP Cloud Payroll Subsystem v2.0 (Statutory Remittance Module)` |
-| 5 | **Location of the Problem** | `Montreal Office — Client #101 (Apex Logistics Inc.), Screen #4.1` |
+| 5 | **Location of the Problem** | `Montreal Office: Client #101 (Apex Logistics Inc.), Screen #4.1` |
 | 6 | **Description of the Problem** | `Revenu Quebec TPZ-1015 gateway returned HTTP 504 timeout on first transmission attempt.` |
 | 7 | **Action Taken** | `Verified CRA receipt stored; verified rq_confirmation_number remained NULL; executed idempotent retry.` |
 | 8 | **Disposition** | `Fixed at Level II` or `Forwarded to System Maintenance (Change Request)` |
