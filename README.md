@@ -26,7 +26,7 @@ The filing of remittances and tax slips is simulated. No data is sent to a gover
 |---|---|---|
 | Interface | `frontend/` | Browser client (HTML, CSS, JavaScript) |
 | Server | `app.py` | Python standard library HTTP server, JSON API, sign-in, role checks |
-| Controllers | `services/` | Five workflow services |
+| Controllers | `services/` | Six services (five workflow services + `access_service.py`) |
 | Problem domain | `models/` | 13 classes, plus the `EmployeeProfileUpdate` parameter object |
 | Data management | `repositories/`, `database/` | Six repositories, transactions, schema, sample data |
 
@@ -43,7 +43,22 @@ cd btm495-payroll-subsystem
 ./start.sh
 ```
 
-On Windows, double-click `start.bat`. The app opens at `http://localhost:8000`. See `USER_GUIDE.md` for user steps.
+On Windows, double-click `start.bat`. The app opens at `http://localhost:8000` on the Sign-In & Role Gate. Pick a role to auto-fill a demo account and enter any non-blank password:
+
+| Role | Demo Email | Tenant Scope |
+|---|---|---|
+| Senior Accounting Technician | `bolu.olayinka@mnp.ca` | All clients |
+| Client Manager (Apex Logistics) | `payroll@apexlogistics.ca` | Client `#101` only |
+| Client Manager (Boulangerie SL) | `admin@boulangeriesl.ca` | Client `#102` only |
+| Employee | `m.tremblay@apexlogistics.ca` (or `s.jenkins@`, `j.beliveau@`, `a.poulin@boulangeriesl.ca`) | Own records only |
+
+To reset the demo database back to the clean initial seed at any time:
+
+```bash
+python3 database/db.py
+```
+
+See `USER_GUIDE.md` for step-by-step operator instructions.
 
 ## Tests
 
@@ -51,7 +66,7 @@ On Windows, double-click `start.bat`. The app opens at `http://localhost:8000`. 
 ./run_tests.sh
 ```
 
-On Windows, double-click `run_tests.bat`. All 15 suites pass. They cover the five use cases, state guards, contracts, data access, the API, role checks, and recovery from a gateway timeout using a stub.
+On Windows, double-click `run_tests.bat`. All 16 suites pass. They cover the five use cases, state guards, contracts, data access, the API, tenant isolation, role checks, and recovery from a gateway timeout using a stub.
 
 ## Key Rules
 
@@ -82,9 +97,9 @@ The API provides JSON endpoints for frontend integration and external services:
 | `POST` | `/api/remittances/transmit` | UC4 | Dispatches remittance to CRA and RQ gateways |
 | `GET` | `/api/payroll/runs?client_id=101` | UC5 | Returns payroll runs and current approval statuses |
 | `POST` | `/api/payroll/calculate` | UC5 | Calculates gross-to-net pay run in `Pending_Approval` |
-| `POST` | `/api/payroll/approve` | UC5 | Approves run and locks all associated timesheets |
+| `POST` | `/api/payroll/approve` | UC5 | Approves run and locks timesheets for employees paid in that run |
 | `POST` | `/api/payroll/reject` | UC5 | Rejects run and generates technician alert banner |
-| `POST` | `/api/payroll/resubmit` | UC5 | Resubmits rejected run back to `Pending_Approval` |
+| `POST` | `/api/payroll/resubmit` | UC5 | Resubmits a recalculated run back to `Pending_Approval` |
 | `GET` | `/api/payroll/stubs?run_id=1` | UC5 | Returns itemized employee pay stubs |
 | `GET` | `/api/payroll/tax-slips?client_id=101&tax_year=2026` | UC5 | Returns annual T4 and Releve 1 tax slips |
 | `POST` | `/api/payroll/tax-slips/generate` | UC5 | Verifies finalized pay runs and generates T4 and Releve 1 slips |

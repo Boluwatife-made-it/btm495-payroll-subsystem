@@ -3,6 +3,8 @@ CompensationStructure Domain Model (Use Case 3: Manage Compensation & Earnings)
 Defines pay frequency rules and overtime compensation formulas.
 """
 
+import math
+
 class CompensationStructure:
     VALID_FREQUENCIES = {"Weekly", "Bi-Weekly", "Semi-Monthly", "Monthly"}
 
@@ -17,16 +19,16 @@ class CompensationStructure:
         self.pay_frequency = pay_frequency
 
         self.overtime_multiplier = float(overtime_multiplier)
-        if self.overtime_multiplier < 1.0:
-            raise ValueError(f"Invalid overtime_multiplier '{overtime_multiplier}'. Must be at least 1.0.")
+        if not math.isfinite(self.overtime_multiplier) or self.overtime_multiplier < 1.0:
+            raise ValueError(f"Invalid overtime_multiplier '{overtime_multiplier}'. Must be a finite number at least 1.0.")
 
         self.bonus_rate = float(bonus_rate)
-        if self.bonus_rate < 0.0:
-            raise ValueError(f"Invalid bonus_rate '{bonus_rate}'. Cannot be negative.")
+        if not math.isfinite(self.bonus_rate) or self.bonus_rate < 0.0:
+            raise ValueError(f"Invalid bonus_rate '{bonus_rate}'. Must be finite and non-negative.")
 
         self.commission_rate = float(commission_rate)
-        if self.commission_rate < 0.0:
-            raise ValueError(f"Invalid commission_rate '{commission_rate}'. Cannot be negative.")
+        if not math.isfinite(self.commission_rate) or self.commission_rate < 0.0:
+            raise ValueError(f"Invalid commission_rate '{commission_rate}'. Must be finite and non-negative.")
 
     @classmethod
     def from_row(cls, row: dict) -> "CompensationStructure":

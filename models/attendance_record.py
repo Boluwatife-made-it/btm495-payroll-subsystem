@@ -5,25 +5,49 @@ Directly resolves Milestone 3 Professor Feedback: Whole-Part Composition for Tim
 Aligns with Dennis, Wixom & Tegarden (Chapter 5: Composition & Chapter 8: Whole-Part Pattern).
 """
 
+from datetime import date
+import math
+
 class AttendanceRecord:
+    @staticmethod
+    def parse_work_date(work_date: str) -> date:
+        raw = str(work_date or "").strip()
+        if len(raw) != 10:
+            raise ValueError(f"Invalid work_date '{work_date}'. Expected YYYY-MM-DD.")
+        try:
+            return date.fromisoformat(raw)
+        except ValueError:
+            raise ValueError(f"Invalid work_date '{work_date}'. Expected a valid YYYY-MM-DD calendar date.")
+
     def __init__(self, record_id: int, timesheet_id: int, work_date: str,
                  regular_hours: float = 0.0, overtime_hours: float = 0.0,
                  activity_notes: str = ""):
         """
         Class Invariants:
-        - regular_hours >= 0.0
-        - overtime_hours >= 0.0
+        - work_date is a valid YYYY-MM-DD calendar date
+        - regular_hours >= 0.0 and overtime_hours >= 0.0 (finite)
+        - regular_hours + overtime_hours <= 24.0 (single shift cannot exceed 24 hours)
         - timesheet_id must be valid (Part cannot exist without owning Whole)
         """
         self.record_id = int(record_id)
         self.timesheet_id = int(timesheet_id)
-        self.work_date = str(work_date)
-        self.regular_hours = round(float(regular_hours), 2)
-        self.overtime_hours = round(float(overtime_hours), 2)
+        parsed_date = self.parse_work_date(work_date)
+        self.work_date = parsed_date.isoformat()
+
+        reg = float(regular_hours)
+        ot = float(overtime_hours)
+        if not (math.isfinite(reg) and math.isfinite(ot)):
+            raise ValueError("Class invariant violation: Attendance hours must be finite numbers.")
+        self.regular_hours = round(reg, 2)
+        self.overtime_hours = round(ot, 2)
         self.activity_notes = str(activity_notes or "")
 
         if self.regular_hours < 0.0 or self.overtime_hours < 0.0:
             raise ValueError("Class invariant violation: Attendance hours cannot be negative.")
+        if round(self.regular_hours + self.overtime_hours, 2) > 24.0:
+            raise ValueError(
+                f"Class invariant violation: Daily shift total ({self.calculate_duration()}h) cannot exceed 24 hours."
+            )
 
     @classmethod
     def from_row(cls, row: dict) -> "AttendanceRecord":

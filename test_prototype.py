@@ -82,15 +82,15 @@ def run_tests():
     timesheets = TimesheetService.get_timesheets_for_client(101)
     assert len(timesheets) == 3, f"Expected 3 timesheets, got {len(timesheets)}"
 
-    # Timesheet #1 is already Locked from seed run #1
+    # Timesheet #1 starts 'Submitted' (matching pending Run #1); direct edit must be blocked
     try:
         TimesheetService.update_hours(timesheet_id=1, regular_hours=95.0, overtime_hours=10.0)
-        assert False, "Security failure: Tampering was allowed on a locked timesheet!"
-    except PermissionError as e:
-        assert "Tampering prevented" in str(e)
-        print(f"  --> PASS: Post-approval tampering blocked: '{e}'")
+        assert False, "Security failure: Direct edit was allowed on a submitted timesheet!"
+    except ValueError as e:
+        assert "Submitted" in str(e)
+        print(f"  --> PASS: Submitted timesheet direct edit blocked: '{e}'")
 
-    # Timesheet #3 is Submitted
+    # Timesheet #3 is Submitted (ready for supplementary Run #2 after Run #1 approval)
     ts3 = [t for t in timesheets if t["timesheet_id"] == 3][0]
     assert ts3["status"] == "Submitted"
     print(f"  --> PASS: Timesheet #{ts3['timesheet_id']} active with status '{ts3['status']}'.")
@@ -117,24 +117,15 @@ def run_tests():
     print(f"  --> PASS: SOX Audit badge verified: '{audit_rows[0]['audit_summary']}'")
 
     # ------------------------------------------------------------------
-    # TEST 4: Quebec Dual Statutory Remittance & CRA/RQ Tokens (Use Case 4)
+    # TEST 4: Quebec Dual Statutory Remittance Guard (H4: Must Approve First)
     # ------------------------------------------------------------------
-    print("\n[TEST 4] Verifying UC4: Quebec Dual Remittance & Gateway Tokens...")
-    # Test Alternative Flow 7a first (Calculated -> Failed_Timeout)
-    remit_timeout = RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=True)
-    assert remit_timeout["success"] is False
-    assert remit_timeout["status"] == "Failed_Timeout"
-    assert "Alt Flow 7a" in remit_timeout["alert"]
-    print(f"  --> PASS: UC4 Alternate Flow 7a Handled: '{remit_timeout['alert']}'")
-
-    # Retry transmission for Run #1 (Failed_Timeout -> Acknowledged)
-    remit_res = RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=False)
-    assert remit_res["success"] is True
-    assert remit_res["status"] == "Acknowledged"
-    assert "CRA-CONF-2026" in remit_res["cra_confirmation"]
-    assert "RQ-BATCH-2026-QC" in remit_res["rq_confirmation"]
-    print(f"  --> PASS: CRA Federal Confirmation: {remit_res['cra_confirmation']}")
-    print(f"  --> PASS: Revenu Quebec Confirmation: {remit_res['rq_confirmation']}")
+    print("\n[TEST 4] Verifying UC4: Pre-Approval Filing Block (H4)...")
+    try:
+        RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=False)
+        assert False, "H4 failure: Remittance transmitted before Run #1 was approved!"
+    except ValueError as e:
+        assert "must be 'Approved'" in str(e)
+        print(f"  --> PASS: Pre-approval CRA/RQ filing blocked: '{e}'")
 
     # ------------------------------------------------------------------
     # TEST 5: Payroll Approval Workflow & Rejection Alert Banner (Use Case 5)
@@ -182,12 +173,31 @@ def run_tests():
     assert approve_res["status"] == "Approved"
     print(f"  --> PASS: Payroll Run #1 Approved at {approve_res['approved_at']}.")
 
-    # Verify Timesheet domain operations were invoked (Chapter 7: Transitions Tie to Class Operations)
-    # Timesheet 3 was 'Submitted' prior to approval, now locked via Timesheet.lock()
+    # Verify H1 Fix: Approving Run #1 locks ONLY paid employees (#1, #2) and leaves unpaid #3 'Submitted'
     ts_list = TimesheetService.get_timesheets_for_client(101)
+    ts1 = [t for t in ts_list if t["timesheet_id"] == 1][0]
+    ts2 = [t for t in ts_list if t["timesheet_id"] == 2][0]
     ts3 = [t for t in ts_list if t["timesheet_id"] == 3][0]
-    assert ts3["status"] == "Locked"
-    print("  --> PASS: Timesheet #3 locked via domain operation Timesheet.lock() during run approval.")
+    assert ts1["status"] == "Locked" and ts2["status"] == "Locked"
+    assert ts3["status"] == "Submitted", f"H1 regression: Unpaid employee timesheet #3 was locked ({ts3['status']})!"
+    print("  --> PASS: Run #1 approval locked paid timesheets #1 & #2 only; unpaid timesheet #3 remains 'Submitted'.")
+
+    # Verify Post-Approval Tampering Lockout on Locked Timesheet #1
+    try:
+        TimesheetService.update_hours(timesheet_id=1, regular_hours=95.0, overtime_hours=10.0)
+        assert False, "Security failure: Tampering was allowed on a locked timesheet!"
+    except PermissionError as e:
+        assert "Tampering prevented" in str(e)
+        print(f"  --> PASS: Post-approval tampering blocked on Locked timesheet #1: '{e}'")
+
+    # Now that Run #1 is Approved, verify UC4 Dual CRA/RQ Timeout (Alt Flow 7a) -> Retry -> Acknowledged
+    remit_timeout = RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=True)
+    assert remit_timeout["success"] is False and remit_timeout["status"] == "Failed_Timeout"
+    assert "Alt Flow 7a" in remit_timeout["alert"]
+    remit_res = RemittanceService.transmit_remittance(remittance_id=1, simulate_timeout=False)
+    assert remit_res["success"] is True and remit_res["status"] == "Acknowledged"
+    assert "CRA-CONF-2026" in remit_res["cra_confirmation"] and "RQ-BATCH-2026-QC" in remit_res["rq_confirmation"]
+    print(f"  --> PASS: Post-approval UC4 Timeout -> Retry -> Acknowledged ({remit_res['cra_confirmation']} | {remit_res['rq_confirmation']}).")
 
     # Transition Guard Check: Terminal state prevents duplicate approval (Chapter 6: Only Drawn Transitions)
     try:
@@ -823,8 +833,26 @@ def run_tests():
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     try:
+        login13 = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/auth/login",
+            data=json.dumps({
+                "email": "bolu.olayinka@mnp.ca",
+                "password": "demo-password-2026",
+                "role": "Senior Accounting Technician",
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(login13, timeout=5) as l13_resp:
+            tok13 = json.loads(l13_resp.read().decode("utf-8"))["token"]
+
         def _get_json(path_str):
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path_str}", timeout=5) as resp:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path_str}",
+                headers={"X-Session-Token": tok13},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 assert resp.status == 200
                 return json.loads(resp.read().decode("utf-8"))
 
@@ -908,6 +936,22 @@ def run_tests():
         with urllib.request.urlopen(head_req, timeout=5) as head_resp:
             assert head_resp.status == 200 and head_resp.read() == b""
 
+        # Authenticate as Senior Accounting Technician for protected API routes (H3: no unauthenticated bypass)
+        login_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/auth/login",
+            data=json.dumps({
+                "email": "bolu.olayinka@mnp.ca",
+                "password": "demo-password-2026",
+                "role": "Senior Accounting Technician",
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(login_req, timeout=5) as l_resp:
+            l_data = json.loads(l_resp.read().decode("utf-8"))
+            assert l_data["authenticated"] is True and "." in l_data["token"]
+            tech_token = l_data["token"]
+
         # End-to-end HTTP SIN persistence & masking in SQLite + alphanumeric SIN HTTP 400 rejection
         create_sin_req = urllib.request.Request(
             f"http://127.0.0.1:{port14}/api/employees",
@@ -915,14 +959,19 @@ def run_tests():
                 "client_id": 101, "first_name": "Nadia", "last_name": "Roy",
                 "email": "nadia.roy@apex.ca", "sin": "046-454-286", "include_bank": False,
             }).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "X-Session-Token": tech_token},
             method="POST",
         )
         with urllib.request.urlopen(create_sin_req, timeout=5) as cr_resp:
             assert cr_resp.status == 201
             nadia_id = json.loads(cr_resp.read().decode("utf-8"))["employee_id"]
 
-        with urllib.request.urlopen(f"http://127.0.0.1:{port14}/api/employees?client_id=101", timeout=5) as emp_list_resp:
+        emp_list_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/employees?client_id=101",
+            headers={"X-Session-Token": tech_token},
+            method="GET",
+        )
+        with urllib.request.urlopen(emp_list_req, timeout=5) as emp_list_resp:
             emp_list_data = json.loads(emp_list_resp.read().decode("utf-8"))["employees"]
             nadia_row = [e for e in emp_list_data if e["employee_id"] == nadia_id][0]
             assert nadia_row["masked_sin"] == "***-***-286", f"Expected persisted masked SIN, got {nadia_row.get('masked_sin')}"
@@ -933,7 +982,7 @@ def run_tests():
                 "client_id": 101, "first_name": "Bad", "last_name": "Alpha",
                 "email": "bad.alpha@apex.ca", "sin": "ABC-046-454-286", "include_bank": False,
             }).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "X-Session-Token": tech_token},
             method="POST",
         )
         try:
@@ -944,6 +993,7 @@ def run_tests():
 
         with urllib.request.urlopen(f"http://127.0.0.1:{port14}/", timeout=5) as ui_resp:
             ui_raw = ui_resp.read().decode("utf-8")
+        assert "<title>MNP Cloud Payroll Subsystem</title>" in ui_raw, "HTML title still generic!"
         ui_decoded = json.loads(re.search(r'<script type="__bundler/template">\s*(.*?)\s*</script>', ui_raw, re.S).group(1))
         for required_hci_token in (
             "approveModalOpen", "Confirm &amp; Lock All", "authModalOpen", "/api/auth/login",
@@ -957,6 +1007,13 @@ def run_tests():
         print("  --> PASS: Ch. 10 Frontend Confirmation Modal (#5.1b), Sign-In Gate (#0.0), Delay Cleanup, Masked SIN & Zero Jargon Verified.")
 
         # 3. Ch. 11 Authentication & Role-Based Access Control (RBAC Separation of Duties)
+        # Unauthenticated call must ALWAYS be rejected with HTTP 403 (H3)
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port14}/api/employees?client_id=101", timeout=5)
+            assert False, "H3 failure: Unauthenticated GET /api/employees was allowed!"
+        except urllib.error.HTTPError as no_tok_err:
+            assert no_tok_err.code == 403
+
         # Unsigned X-User-Role header spoofing must be rejected with HTTP 403
         spoof_role_req = urllib.request.Request(
             f"http://127.0.0.1:{port14}/api/payroll/approve",
@@ -969,17 +1026,6 @@ def run_tests():
             assert False, "Unsigned X-User-Role header spoofing accepted!"
         except urllib.error.HTTPError as spoof_err:
             assert spoof_err.code == 403
-
-        login_req = urllib.request.Request(
-            f"http://127.0.0.1:{port14}/api/auth/login",
-            data=json.dumps({"email": "tech@mnp.ca", "role": "Senior Accounting Technician"}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(login_req, timeout=5) as l_resp:
-            l_data = json.loads(l_resp.read().decode("utf-8"))
-            assert l_data["authenticated"] is True and "." in l_data["token"]
-            tech_token = l_data["token"]
 
         # Technician token must be blocked (HTTP 403) from Client Manager-only /api/payroll/approve
         forbid_req = urllib.request.Request(
@@ -994,10 +1040,14 @@ def run_tests():
         except urllib.error.HTTPError as http_err:
             assert http_err.code == 403, f"Expected HTTP 403 Forbidden, got {http_err.code}"
 
-        # Employee token (including pipe char in email) must be blocked from GET /api/payroll/runs (403) but allowed on /api/timesheets
+        # Employee token must be blocked from GET /api/payroll/runs (403) and see only own timesheet (M4)
         emp_login_req = urllib.request.Request(
             f"http://127.0.0.1:{port14}/api/auth/login",
-            data=json.dumps({"email": "emp|test@apex.ca", "role": "Employee"}).encode("utf-8"),
+            data=json.dumps({
+                "email": "m.tremblay@apexlogistics.ca",
+                "password": "demo-password-2026",
+                "role": "Employee",
+            }).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
@@ -1022,21 +1072,61 @@ def run_tests():
         )
         with urllib.request.urlopen(emp_ok_get, timeout=5) as emp_ts_resp:
             assert emp_ts_resp.status == 200
+            emp_ts_rows = json.loads(emp_ts_resp.read().decode("utf-8"))["timesheets"]
+            assert len(emp_ts_rows) >= 1 and all(r["employee_id"] == 1 for r in emp_ts_rows)
 
-        # Production APP_ENV must reject unauthenticated API calls while keeping /api/health open
-        prev_env = os.environ.get("APP_ENV")
-        os.environ["APP_ENV"] = "production"
+        # Cross-tenant isolation check (M4): Client #102 Manager blocked from Client #101
+        cm2_login = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/auth/login",
+            data=json.dumps({"email": "admin@boulangeriesl.ca", "password": "demo-password-2026"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(cm2_login, timeout=5) as cm2_resp:
+            cm2_token = json.loads(cm2_resp.read().decode("utf-8"))["token"]
+
+        cross_tenant_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/employees?client_id=101",
+            headers={"X-Session-Token": cm2_token},
+            method="GET",
+        )
         try:
+            urllib.request.urlopen(cross_tenant_req, timeout=5)
+            assert False, "M4 failure: Client #102 manager read Client #101 employees!"
+        except urllib.error.HTTPError as ct_err:
+            assert ct_err.code == 403
+
+        # M1/M3/M5/M7 checks over HTTP: forged SOX authorizer ignored, non-finite rate -> 400, bad JSON -> 400
+        sox_req = urllib.request.Request(
+            f"http://127.0.0.1:{port14}/api/compensation/update",
+            data=json.dumps({
+                "employee_id": 1, "new_rate": 45.0,
+                "reason": "Annual calibration", "authorized_by": "Forged CFO",
+            }).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Session-Token": tech_token},
+            method="POST",
+        )
+        with urllib.request.urlopen(sox_req, timeout=5) as sox_resp:
+            assert sox_resp.status == 200
+        aud_rows = CompensationService.get_audit_trail(employee_id=1)
+        assert "bolu.olayinka@mnp.ca (Senior Accounting Technician)" in aud_rows[0]["authorized_by"]
+
+        for bad_path, bad_body in [
+            ("/api/compensation/update", json.dumps({"employee_id": 1, "new_rate": "inf", "reason": "x"}).encode("utf-8")),
+            ("/api/payroll/reject", json.dumps({"run_id": 1}).encode("utf-8")),
+            ("/api/payroll/reject", b"{not valid json"),
+        ]:
+            req_b = urllib.request.Request(
+                f"http://127.0.0.1:{port14}{bad_path}",
+                data=bad_body,
+                headers={"Content-Type": "application/json", "X-Session-Token": tech_token if "comp" in bad_path else cm2_token},
+                method="POST",
+            )
             try:
-                urllib.request.urlopen(f"http://127.0.0.1:{port14}/api/employees?client_id=101", timeout=5)
-                assert False, "Production mode allowed unauthenticated API call!"
-            except urllib.error.HTTPError as prod_err:
-                assert prod_err.code == 403
-        finally:
-            if prev_env is None:
-                os.environ.pop("APP_ENV", None)
-            else:
-                os.environ["APP_ENV"] = prev_env
+                urllib.request.urlopen(req_b, timeout=5)
+                assert False, f"Bad payload accepted on {bad_path}!"
+            except urllib.error.HTTPError as be:
+                assert be.code in (400, 403)
 
         # Tampered token must be blocked (HTTP 403)
         bad_tok_req = urllib.request.Request(
@@ -1050,7 +1140,7 @@ def run_tests():
             assert False, "Auth failure: Tampered token accepted!"
         except urllib.error.HTTPError as http_err2:
             assert http_err2.code == 403
-        print("  --> PASS: Ch. 11 ThreadingHTTPServer, Strict CORS, Base64-HMAC Token, GET/POST RBAC & Production Gate Verified.")
+        print("  --> PASS: Ch. 11 ThreadingHTTPServer, Strict CORS, Base64-HMAC Token, Tenant Isolation, SOX Actor & RBAC Verified.")
     finally:
         srv14.shutdown()
         srv14.server_close()
@@ -1103,8 +1193,51 @@ def run_tests():
         assert doc_section in ug_text, f"Missing Ch. 12 User Documentation component: {doc_section}"
     print("  --> PASS: Ch. 12 Three-Grain User Documentation (Tutorial, Procedure Manual, Reference, Synonym Index & Glossary) Verified.")
 
+    # ------------------------------------------------------------------
+    # TEST 16: Audit Regression Suite (H1, H2, M5, M6 Domain Invariants)
+    # ------------------------------------------------------------------
+    print("\n[TEST 16] Verifying Audit Regressions (H1 Supplementary Run, H2 Bank Widths, M5/M6 Bounds)...")
+    from models.bank_account import BankAccount as BankAccountModel
+    from models.attendance_record import AttendanceRecord as AttendanceRecordModel
+    from models.timesheet import Timesheet as TimesheetModel
+
+    # H2: Wrong-width bank institution / transit numbers must be rejected (no silent zfill)
+    for bad_inst, bad_trans in [("81", "30001"), ("815", "3000"), ("8150", "30001")]:
+        try:
+            BankAccountModel(1, 1, bad_inst, bad_trans, "1234567")
+            assert False, f"H2 failure: Accepted invalid bank routing {bad_inst}/{bad_trans}"
+        except ValueError as e:
+            assert "Alt Flow 6a" in str(e)
+    valid_bank = BankAccountModel(1, 1, "815", "30001", "1234567")
+    assert valid_bank.institution_number == "815" and valid_bank.transit_number == "30001"
+
+    # M5 & M6: Non-finite hours, >360h period total, bad/out-of-period/duplicate/30h attendance
+    ts_check = TimesheetModel(99, 1, "2026-10-01", "2026-10-15", 0.0, 0.0, status="Draft")
+    for bad_reg, bad_ot in [(float("inf"), 0.0), (9999.0, 0.0)]:
+        try:
+            ts_check.update_hours(bad_reg, bad_ot)
+            assert False, f"M5 failure: Accepted impossible hours ({bad_reg}, {bad_ot})"
+        except ValueError:
+            pass
+
+    for bad_date, bad_h in [("not-a-date", 8.0), ("2026-11-01", 8.0), ("2026-10-05", 30.0)]:
+        try:
+            rec = AttendanceRecordModel(1, 99, bad_date, bad_h, 0.0)
+            ts_check.add_attendance_record(rec)
+            assert False, f"M6 failure: Accepted invalid shift ({bad_date}, {bad_h})"
+        except ValueError:
+            pass
+
+    ts_check.add_attendance_record(AttendanceRecordModel(1, 99, "2026-10-05", 8.0, 0.0))
+    try:
+        ts_check.add_attendance_record(AttendanceRecordModel(2, 99, "2026-10-05", 4.0, 0.0))
+        assert False, "M6 failure: Accepted duplicate attendance date!"
+    except ValueError as e:
+        assert "Duplicate" in str(e)
+    print("  --> PASS: H2 Exact CPA Bank Routing Widths & M5/M6 Finite/Period/Attendance Invariants Verified.")
+
     print("\n==================================================================")
-    print(" ALL 15 INTEGRATION & UNIT TEST SUITES PASSED: 100% SUCCESS")
+    print(" ALL 16 INTEGRATION & UNIT TEST SUITES PASSED: 100% SUCCESS")
     print(" ALL 5 USE CASES, CH 7/8/9/10/11/12 AUDITS & M3/M4/M5/M6 ALIGNED")
     print("==================================================================")
 

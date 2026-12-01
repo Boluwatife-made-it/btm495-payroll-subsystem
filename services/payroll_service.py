@@ -69,19 +69,22 @@ class PayrollService:
         Gathers submitted timesheets for client personnel, calculates gross-to-net
         Quebec payroll, inserts payroll_run in 'Pending_Approval', and drafts pay stubs atomically.
         """
-        # 0. Prevent duplicate active runs for the same client and period (D1 Guard)
-        existing_run = PayrollRepository.get_active_run_for_period(client_id, period_start, period_end)
-        if existing_run:
+        # 1. Fetch submitted timesheets via TimesheetRepository (DAM Layer)
+        all_submitted = TimesheetRepository.get_submitted_for_payroll(client_id, period_start, period_end)
+        if not all_submitted:
+            raise ValueError(f"No submitted timesheets found for Client #{client_id} for period {period_start} to {period_end}.")
+
+        # 2. Prevent duplicate pay stubs for employees already covered by an active run (allows supplementary runs)
+        already_paid_ids = PayrollRepository.get_employee_ids_in_active_runs(client_id, period_start, period_end)
+        records = [r for r in all_submitted if r["employee_id"] not in already_paid_ids]
+        if not records:
+            existing_run = PayrollRepository.get_active_run_for_period(client_id, period_start, period_end)
+            run_label = f"#{existing_run['run_id']} ({existing_run['approval_status']})" if existing_run else "for this period"
             raise ValueError(
-                f"Duplicate payroll run blocked: Active Payroll Run #{existing_run['run_id']} "
-                f"({existing_run['approval_status']}) already exists for Client #{client_id} "
+                f"Duplicate payroll run blocked: Active Payroll Run {run_label} "
+                f"already covers all submitted employees for Client #{client_id} "
                 f"period {period_start} to {period_end}."
             )
-
-        # 1. Fetch submitted timesheets via TimesheetRepository (DAM Layer)
-        records = TimesheetRepository.get_submitted_for_payroll(client_id, period_start, period_end)
-        if not records:
-            raise ValueError(f"No submitted timesheets found for Client #{client_id} for period {period_start} to {period_end}.")
 
         # 2. Delegate earnings and statutory deductions calculation to domain models (Knowing & Doing Together)
         run = PayrollRun(
@@ -131,9 +134,10 @@ class PayrollService:
 
         run = PayrollRun.from_row(row)
 
-        # Load associated timesheets as domain objects to tie transitions to operations
+        # Load only timesheets belonging to employees actually paid in this payroll run (H1 fix)
+        paid_employee_ids = PayrollRepository.get_stub_employee_ids(run_id)
         ts_rows = TimesheetRepository.get_period_timesheets_for_approval(run.client_id, run.period_start, run.period_end)
-        timesheet_objs = [Timesheet.from_row(ts) for ts in ts_rows]
+        timesheet_objs = [Timesheet.from_row(ts) for ts in ts_rows if ts["employee_id"] in paid_employee_ids]
 
         # 1. Approve domain model and lock associated timesheets via domain operations
         res = run.approve(associated_timesheets=timesheet_objs)
@@ -205,15 +209,26 @@ class PayrollService:
                 f"Only 'Rejected' payroll runs can be recalculated."
             )
 
+        existing_stubs = PayrollRepository.get_stubs_by_run(run_id)
+        emp_ids = [s["employee_id"] for s in existing_stubs]
+
+        # M8 Guard: Refuse to recalculate if any employee in this run is already covered by another active run
+        active_emp_ids = PayrollRepository.get_employee_ids_in_active_runs(run.client_id, run.period_start, run.period_end)
+        overlap = sorted(set(emp_ids) & active_emp_ids)
+        if overlap:
+            raise ValueError(
+                f"Duplicate payroll run blocked: Employees {overlap} are already covered by another active payroll run "
+                f"for period {run.period_start} to {run.period_end}."
+            )
+
         period_ts = TimesheetRepository.get_period_timesheets_for_approval(run.client_id, run.period_start, run.period_end)
-        unresolved = [t["timesheet_id"] for t in period_ts if t["status"] == Timesheet.STATUS_CORRECTION]
+        scoped_ts = [t for t in period_ts if (not emp_ids or t["employee_id"] in emp_ids)]
+        unresolved = [t["timesheet_id"] for t in scoped_ts if t["status"] == Timesheet.STATUS_CORRECTION]
         if unresolved:
             raise ValueError(
                 f"Cannot recalculate Payroll Run #{run_id}: Timesheets {unresolved} still require correction and revalidation."
             )
 
-        existing_stubs = PayrollRepository.get_stubs_by_run(run_id)
-        emp_ids = [s["employee_id"] for s in existing_stubs]
         if emp_ids:
             records = TimesheetRepository.get_timesheets_for_period_by_employees(emp_ids, run.period_start, run.period_end)
         else:

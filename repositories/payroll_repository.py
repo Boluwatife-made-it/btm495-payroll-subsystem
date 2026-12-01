@@ -31,6 +31,24 @@ class PayrollRepository:
         return db.query_one(sql, (client_id, period_start, period_end))
 
     @staticmethod
+    def get_employee_ids_in_active_runs(client_id: int, period_start: str, period_end: str) -> set:
+        """Returns employee IDs already included in a non-rejected payroll run for the given client and period."""
+        sql = """
+            SELECT DISTINCT p.employee_id
+            FROM pay_stubs p
+            JOIN payroll_runs r ON p.run_id = r.run_id
+            WHERE r.client_id = ? AND r.period_start = ? AND r.period_end = ?
+              AND r.approval_status != 'Rejected'
+        """
+        return {row["employee_id"] for row in db.query_all(sql, (client_id, period_start, period_end))}
+
+    @staticmethod
+    def get_stub_employee_ids(run_id: int) -> set:
+        """Returns the distinct employee IDs that actually have pay stubs in the given payroll run."""
+        rows = db.query_all("SELECT DISTINCT employee_id FROM pay_stubs WHERE run_id = ?", (run_id,))
+        return {row["employee_id"] for row in rows}
+
+    @staticmethod
     def create_run(run: PayrollRun) -> int:
         """Inserts a new payroll run record and returns its generated run_id."""
         return db.execute(

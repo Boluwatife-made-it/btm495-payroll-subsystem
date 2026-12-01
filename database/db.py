@@ -1,8 +1,7 @@
 """
 Database Engine Manager for MNP Payroll Subsystem (BTM 495 Prototype)
-Supports dual-mode execution:
-1. Supabase Cloud PostgreSQL (production/demo mode)
-2. Local SQLite fallback (payroll.db - zero-configuration grading mode)
+Manages local SQLite3 execution (payroll.db) with thread-local connections and atomic transactions.
+Schema DDL is written to remain portable to PostgreSQL for production cloud deployment.
 """
 
 import os

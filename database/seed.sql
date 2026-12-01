@@ -58,17 +58,17 @@ INSERT INTO pay_change_history (history_id, employee_id, change_date, previous_r
 
 -- ------------------------------------------------------------------------------
 -- 7. SEED TIMESHEETS (Period: 2026-10-01 to 2026-10-15)
--- Employees 1 & 2 are Locked (already paid in Run #1)
--- Employee 3 is Submitted (ready for the next pay cycle)
+-- Employees 1 & 2 are Submitted (included in Pending Run #1; lock on approval)
+-- Employee 3 is Submitted (late submission ready for supplementary Run #2)
 -- ------------------------------------------------------------------------------
 INSERT INTO timesheets (timesheet_id, employee_id, period_start, period_end, regular_hours, overtime_hours, vacation_days, sick_days, status) VALUES
-(1, 1, '2026-10-01', '2026-10-15', 80.00, 5.00, 0, 0, 'Locked'),
-(2, 2, '2026-10-01', '2026-10-15', 80.00, 0.00, 0, 0, 'Locked'),
+(1, 1, '2026-10-01', '2026-10-15', 80.00, 5.00, 0, 0, 'Submitted'),
+(2, 2, '2026-10-01', '2026-10-15', 80.00, 0.00, 0, 0, 'Submitted'),
 (3, 3, '2026-10-01', '2026-10-15', 40.00, 2.00, 0, 1, 'Submitted'),
 (4, 4, '2026-10-01', '2026-10-15', 75.00, 0.00, 0, 0, 'Draft');
 
 -- ------------------------------------------------------------------------------
--- 8. SEED COMPLETED PAYROLL RUN #1 (Client 101, Approved & Paid)
+-- 8. SEED PAYROLL RUN #1 (Client 101, Pending Client Manager Approval)
 -- ------------------------------------------------------------------------------
 INSERT INTO payroll_runs (run_id, client_id, period_start, period_end, run_date, total_gross, total_deductions, total_net, approval_status, approved_at, rejection_reason) VALUES
 (1, 101, '2026-10-01', '2026-10-15', '2026-10-16 10:00:00', 6275.00, 2359.41, 3915.59, 'Pending_Approval', NULL, NULL);

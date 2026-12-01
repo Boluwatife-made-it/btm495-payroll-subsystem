@@ -6,6 +6,9 @@ Aligns with Dennis, Wixom & Tegarden:
 - Chapter 8: Preconditions, Postconditions, Class Invariants, and Derived Attributes.
 """
 
+from datetime import date
+import math
+
 try:
     from .attendance_record import AttendanceRecord
 except ImportError:
@@ -93,6 +96,18 @@ class Timesheet:
         Postcondition: Returns round(regular_hours + overtime_hours, 2).
         """
         return round(self.regular_hours + self.overtime_hours, 2)
+
+    def max_period_hours(self) -> float:
+        """Computes maximum physically possible hours in this pay period (24h * inclusive days)."""
+        try:
+            start = date.fromisoformat(str(self.period_start)[:10])
+            end = date.fromisoformat(str(self.period_end)[:10])
+            days = (end - start).days + 1
+            if days < 1:
+                return 360.0
+            return float(days * 24)
+        except Exception:
+            return 360.0
 
     def submit(self) -> bool:
         """
@@ -240,8 +255,15 @@ class Timesheet:
         
         reg = float(regular_hours)
         ot = float(overtime_hours)
+        if not (math.isfinite(reg) and math.isfinite(ot)):
+            raise ValueError("Precondition violation: Hours must be finite numbers.")
         if reg < 0.0 or ot < 0.0:
             raise ValueError(f"Precondition violation: Hours cannot be negative (regular={regular_hours}, overtime={overtime_hours}).")
+        max_hrs = self.max_period_hours()
+        if round(reg + ot, 2) > max_hrs:
+            raise ValueError(
+                f"Precondition violation: Total hours ({round(reg + ot, 2)}) exceeds the {int(max_hrs)} hours available in pay period {self.period_start} to {self.period_end}."
+            )
 
         self.regular_hours = round(reg, 2)
         self.overtime_hours = round(ot, 2)
@@ -255,6 +277,7 @@ class Timesheet:
         - Preconditions:
             1. self.status in {"Draft", "Correction_Required"} (uniform editability guard).
             2. record must be an AttendanceRecord instance.
+            3. record.work_date must fall within [period_start, period_end] and not duplicate an existing date.
         - Postconditions:
             1. record added to self.attendance_records.
             2. self.regular_hours and self.overtime_hours incremented by record values (derived caching).
@@ -262,7 +285,26 @@ class Timesheet:
         self._require_editable("Tampering prevented: Cannot add attendance records to a locked timesheet.", target_desc="attendance records")
         if not isinstance(record, AttendanceRecord):
             raise TypeError("record must be an AttendanceRecord instance.")
-        
+
+        work_dt = AttendanceRecord.parse_work_date(record.work_date)
+        start_dt = date.fromisoformat(str(self.period_start)[:10])
+        end_dt = date.fromisoformat(str(self.period_end)[:10])
+        if not (start_dt <= work_dt <= end_dt):
+            raise ValueError(
+                f"Invalid work_date '{record.work_date}': must fall within pay period {self.period_start} to {self.period_end}."
+            )
+        if any(r.work_date == record.work_date for r in self.attendance_records):
+            raise ValueError(
+                f"Duplicate attendance record: A shift on '{record.work_date}' is already recorded on Timesheet #{self.timesheet_id}."
+            )
+
+        new_total = round(self.regular_hours + self.overtime_hours + record.regular_hours + record.overtime_hours, 2)
+        max_hrs = self.max_period_hours()
+        if new_total > max_hrs:
+            raise ValueError(
+                f"Total timesheet hours ({new_total}) would exceed the {int(max_hrs)} hours available in pay period {self.period_start} to {self.period_end}."
+            )
+
         record.timesheet_id = self.timesheet_id
         self.attendance_records.append(record)
         self.regular_hours = round(self.regular_hours + record.regular_hours, 2)

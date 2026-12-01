@@ -4,6 +4,8 @@ Maintains departmental placement, employment type, and wage rates.
 Aligns with Chapter 8: Preconditions, Postconditions, Class Invariants, and Derived Attributes.
 """
 
+import math
+
 try:
     from .pay_change_history import PayChangeHistory
 except ImportError:
@@ -33,6 +35,8 @@ class JobInformation:
         self.base_salary = float(base_salary)
         self.hourly_rate = float(hourly_rate)
 
+        if not (math.isfinite(self.base_salary) and math.isfinite(self.hourly_rate)):
+            raise ValueError("Class invariant violation: base_salary and hourly_rate must be finite numbers.")
         if self.base_salary < 0.0 or self.hourly_rate < 0.0:
             raise ValueError("Class invariant violation: base_salary and hourly_rate cannot be negative.")
 
@@ -84,8 +88,8 @@ class JobInformation:
         """
         # Precondition Enforcement (Chapter 8, Part F)
         rate_val = float(new_rate)
-        if rate_val <= 0.0:
-            raise ValueError(f"Precondition violation: New wage rate must be strictly greater than 0, got {new_rate}.")
+        if not math.isfinite(rate_val) or rate_val <= 0.0:
+            raise ValueError(f"Precondition violation: New wage rate must be a finite number strictly greater than 0, got {new_rate}.")
         if not reason or not str(reason).strip():
             raise ValueError("Precondition violation: A valid business justification reason is required for wage adjustments.")
         if not authorized_by or not str(authorized_by).strip():

@@ -37,10 +37,12 @@ class RemittanceService:
 
         remittance = StatutoryRemittance.from_row(row)
         run_row = PayrollRepository.get_run_by_id(remittance.run_id)
-        if run_row and run_row.get("approval_status") == "Rejected":
+        run_status = run_row.get("approval_status") if run_row else None
+        if run_status != "Approved":
             raise ValueError(
                 f"Invalid state: Cannot transmit statutory remittance #{remittance_id} "
-                f"while associated Payroll Run #{remittance.run_id} is 'Rejected'."
+                f"while associated Payroll Run #{remittance.run_id} is '{run_status or 'Missing'}'. "
+                f"The payroll run must be 'Approved' before filing with CRA and Revenu Quebec."
             )
 
         result = remittance.transmit(simulate_timeout=simulate_timeout)
