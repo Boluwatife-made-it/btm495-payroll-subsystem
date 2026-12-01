@@ -73,7 +73,7 @@ The MNP Cloud Payroll Subsystem separates every client company into an isolated 
 | Control / Button | Location | Exact Function Performed |
 |---|---|---|
 | `? Help` | Top Header | Opens inline quick-reference help across all 5 modules without leaving your current screen. |
-| `Role: ... (Switch / Sign In)` | Top Header | Opens the `#0.0` Sign-In & Role Gate to authenticate as Technician, Client Manager, or Employee (or return to Demo Admin). |
+| `Role: ... (Switch / Sign In)` | Top Header | Opens the `#0.0` Sign-In & Role Gate to authenticate as Senior Accounting Technician, Client Manager, or Employee, or Sign Out. |
 | `Client #...` Selector | Top Header | Switches active multi-tenant client context and reloads isolated employees, timesheets, runs, and remittances. |
 | `View / Edit` | Employee Directory | Opens the right-hand employee profile drawer with masked banking (`****4567`) and inline profile/bank editing. |
 | `Archive` | Time & Attendance | Transitions a **Locked** timesheet to **Archived** once year-end tax slips are finalized. |
